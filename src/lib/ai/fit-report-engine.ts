@@ -209,12 +209,13 @@ export function formatSkillsCategorized(profile: StudentProfileInput): string {
 
   const lines: string[] = [];
   for (const [cat, list] of Object.entries(profile.skills_breakdown)) {
-    if (Array.isArray(list) && list.length > 0) {
+    const rawVal: unknown = list;
+    if (Array.isArray(rawVal) && rawVal.length > 0) {
       const label = cat.charAt(0).toUpperCase() + cat.slice(1).replace(/_/g, ' ');
-      lines.push(`${label}: ${list.join(', ')}`);
-    } else if (typeof list === 'string' && list.trim()) {
+      lines.push(`${label}: ${rawVal.join(', ')}`);
+    } else if (typeof rawVal === 'string' && rawVal.trim()) {
       const label = cat.charAt(0).toUpperCase() + cat.slice(1).replace(/_/g, ' ');
-      lines.push(`${label}: ${list}`);
+      lines.push(`${label}: ${rawVal}`);
     }
   }
 
@@ -498,15 +499,48 @@ export function runHeuristicEngine(profile: StudentProfileInput, opportunity: Op
   eligibility_status: EligibilityStatus;
   recommendation: FitRecommendation;
 } {
-  const studentSkills = parseSkills(profile.skills).map(s => s.toLowerCase());
-  const education = (profile.education || '').toLowerCase();
-  const interests = (profile.interests || '').toLowerCase();
+  const allStudentSkills = extractAllStudentSkills(profile);
+  const studentSkills = allStudentSkills.map(s => s.toLowerCase());
+
+  // Extract education details
+  const educationParts: string[] = [];
+  if (profile.education) educationParts.push(profile.education);
+  const edDetails = Array.isArray(profile.education_details)
+    ? profile.education_details
+    : profile.education_details
+    ? [profile.education_details]
+    : [];
+  for (const ed of edDetails) {
+    if (ed.degree) educationParts.push(ed.degree);
+    if (ed.branch) educationParts.push(ed.branch);
+    if (ed.institution) educationParts.push(ed.institution);
+    if (ed.current_year) educationParts.push(String(ed.current_year));
+    if (ed.grad_year) educationParts.push(String(ed.grad_year));
+    if (Array.isArray(ed.coursework)) educationParts.push(...ed.coursework);
+  }
+  const education = educationParts.join(' ').toLowerCase();
+
+  const interests = (
+    Array.isArray(profile.interests)
+      ? profile.interests.join(' ')
+      : profile.interests || ''
+  ).toLowerCase();
+
   const oppEligibility = opportunity.eligibility || [];
+  const oppSkills = opportunity.skills || [];
+
+  const projects = Array.isArray(profile.projects) ? profile.projects : [];
+  const experienceList = Array.isArray(profile.experience) ? profile.experience : [];
+  const certs = Array.isArray(profile.certifications) ? profile.certifications : [];
 
   const hasProfileData = Boolean(
     profile.education?.trim() ||
     studentSkills.length > 0 ||
-    profile.interests?.trim()
+    interests.trim() ||
+    projects.length > 0 ||
+    experienceList.length > 0 ||
+    edDetails.length > 0 ||
+    certs.length > 0
   );
 
   if (!hasProfileData) {
@@ -536,12 +570,12 @@ export function runHeuristicEngine(profile: StudentProfileInput, opportunity: Op
       skills_analysis: {
         matching_skills: [],
         partially_matching_skills: [],
-        missing_skills: opportunity.skills || [],
+        missing_skills: oppSkills,
         transferable_skills: [],
         match_percentage: 0,
       },
       strengths: [],
-      skill_gaps: opportunity.skills || [],
+      skill_gaps: oppSkills,
       personalized_recommendations: {
         roadmap: [
           'Complete your student profile with education stage, branch, and current skills.',
@@ -568,14 +602,16 @@ export function runHeuristicEngine(profile: StudentProfileInput, opportunity: Op
   const partialSkills: string[] = [];
   const missingSkills: string[] = [];
 
-  for (const skill of opportunity.skills || []) {
+  for (const skill of oppSkills) {
     const sLower = skill.toLowerCase();
     if (studentSkills.some(userSkill => userSkill.includes(sLower) || sLower.includes(userSkill))) {
       matchingSkills.push(skill);
     } else if (
       (sLower.includes('react') && studentSkills.some(u => u.includes('javascript') || u.includes('typescript') || u.includes('web'))) ||
       (sLower.includes('python') && studentSkills.some(u => u.includes('ai') || u.includes('machine learning') || u.includes('data'))) ||
-      (sLower.includes('design') && studentSkills.some(u => u.includes('figma') || u.includes('ui') || u.includes('ux')))
+      (sLower.includes('design') && studentSkills.some(u => u.includes('figma') || u.includes('ui') || u.includes('ux'))) ||
+      (sLower.includes('cloud') && studentSkills.some(u => u.includes('aws') || u.includes('azure') || u.includes('gcp'))) ||
+      (sLower.includes('sql') && studentSkills.some(u => u.includes('postgres') || u.includes('database') || u.includes('mysql')))
     ) {
       partialSkills.push(skill);
     } else {
@@ -583,7 +619,7 @@ export function runHeuristicEngine(profile: StudentProfileInput, opportunity: Op
     }
   }
 
-  const totalRequired = (opportunity.skills || []).length;
+  const totalRequired = oppSkills.length;
   let skillsScore = 50;
   let matchPercentage = 50;
   if (totalRequired > 0) {
@@ -609,12 +645,12 @@ export function runHeuristicEngine(profile: StudentProfileInput, opportunity: Op
 
     if (isYearReq) {
       if (education) {
-        if (reqLower.includes('final') && !education.includes('final') && !education.includes('4th')) {
+        if (reqLower.includes('final') && !education.includes('final') && !education.includes('4th') && !education.includes('senior')) {
           status = 'Missing';
           mandatoryFailure = true;
-          mandatoryFailureReason = `Requires final year student, but profile indicates ${profile.education}`;
+          mandatoryFailureReason = `Requires final year student, but profile indicates ${profile.education || educationParts[0] || 'undergraduate'}`;
           notes = mandatoryFailureReason;
-        } else if (education.includes('1st') && (reqLower.includes('2nd') || reqLower.includes('3rd') || reqLower.includes('4th'))) {
+        } else if ((education.includes('1st') || education.includes('freshman')) && (reqLower.includes('2nd') || reqLower.includes('3rd') || reqLower.includes('4th') || reqLower.includes('final'))) {
           status = 'Missing';
           mandatoryFailure = true;
           mandatoryFailureReason = `Academic year mismatch (${req})`;
@@ -636,7 +672,7 @@ export function runHeuristicEngine(profile: StudentProfileInput, opportunity: Op
 
     criteria.push({
       requirement: req,
-      student_profile_value: profile.education || 'Not stated',
+      student_profile_value: profile.education || (edDetails[0] ? `${edDetails[0].degree || ''} ${edDetails[0].branch || ''}`.trim() : 'Not stated'),
       status,
       is_mandatory: isYearReq || isDegreeReq,
       notes,
@@ -670,9 +706,77 @@ export function runHeuristicEngine(profile: StudentProfileInput, opportunity: Op
     }
   }
 
-  // 4. Experience & Readiness
-  const experienceScore = 70;
-  const readinessScore = mandatoryFailure ? 15 : skillsScore >= 75 ? 88 : 65;
+  // 4. Experience & Projects Match Analysis
+  const relevantProjects: { project: ProjectItem | string; score: number; matchingTech: string[]; title: string }[] = [];
+  for (const proj of projects) {
+    if (typeof proj === 'object' && proj !== null) {
+      const pTech = (Array.isArray(proj.technologies || proj.tech)
+        ? (proj.technologies || proj.tech)
+        : parseSkills(proj.technologies || proj.tech || '')) as string[];
+      const pText = `${proj.title} ${proj.description || proj.desc || ''} ${pTech.join(' ')}`.toLowerCase();
+      const pMatches = oppSkills.filter(s => pText.includes(s.toLowerCase()));
+      relevantProjects.push({
+        project: proj,
+        title: proj.title || 'Portfolio Project',
+        score: pMatches.length * 3 + (pTech.length > 0 ? 1 : 0),
+        matchingTech: pMatches,
+      });
+    } else if (typeof proj === 'string') {
+      const pMatches = oppSkills.filter(s => proj.toLowerCase().includes(s.toLowerCase()));
+      relevantProjects.push({
+        project: proj,
+        title: proj,
+        score: pMatches.length * 2,
+        matchingTech: pMatches,
+      });
+    }
+  }
+
+  const relevantExperience: { exp: ExperienceItem | string; score: number; role: string; org: string }[] = [];
+  for (const exp of experienceList) {
+    if (typeof exp === 'object' && exp !== null) {
+      const role = exp.role || '';
+      const org = exp.company || exp.org || '';
+      const resp = Array.isArray(exp.responsibilities) ? exp.responsibilities.join(' ') : exp.responsibilities || '';
+      const eText = `${role} ${org} ${resp}`.toLowerCase();
+      const eMatches = oppSkills.filter(s => eText.includes(s.toLowerCase()));
+      relevantExperience.push({
+        exp,
+        role,
+        org,
+        score: eMatches.length * 3 + (role ? 2 : 1),
+      });
+    } else if (typeof exp === 'string') {
+      relevantExperience.push({
+        exp,
+        role: exp,
+        org: '',
+        score: 2,
+      });
+    }
+  }
+
+  // Calculate experience score
+  let experienceScore = 70;
+  let experienceDetails = 'Grounded in relevant skills and academic background';
+  if (relevantProjects.length > 0 || relevantExperience.length > 0) {
+    const projBonus = Math.min(25, relevantProjects.reduce((acc, p) => acc + p.score * 4, 0));
+    const expBonus = Math.min(20, relevantExperience.reduce((acc, e) => acc + e.score * 4, 0));
+    experienceScore = Math.min(95, 60 + projBonus + expBonus);
+
+    const topProj = [...relevantProjects].sort((a, b) => b.score - a.score)[0];
+    if (topProj && topProj.title) {
+      experienceDetails = `Hands-on implementation in "${topProj.title}" and practical background align with opportunity requirements`;
+    } else if (relevantExperience.length > 0 && relevantExperience[0].role) {
+      experienceDetails = `Practical background as ${relevantExperience[0].role} directly complements target role requirements`;
+    }
+  } else if (!hasProfileData) {
+    experienceScore = 20;
+    experienceDetails = 'Experience details missing';
+  }
+
+  // Readiness
+  const readinessScore = mandatoryFailure ? 15 : (skillsScore >= 75 && experienceScore >= 75) ? 90 : skillsScore >= 60 ? 78 : 65;
 
   const scoreBreakdown: ScoreBreakdown = {
     eligibility: {
@@ -691,7 +795,7 @@ export function runHeuristicEngine(profile: StudentProfileInput, opportunity: Op
       score: experienceScore,
       weight: 0.20,
       max: 20,
-      details: 'Grounded in relevant skills and academic background',
+      details: experienceDetails,
     },
     interest: {
       score: interestScore,
@@ -715,11 +819,51 @@ export function runHeuristicEngine(profile: StudentProfileInput, opportunity: Op
 
   const rationale = mandatoryFailure
     ? `Mandatory requirement not met: ${mandatoryFailureReason || 'Profile does not satisfy mandatory eligibility rules'}.`
-    : `Student demonstrates a ${matchClassification.toLowerCase()} match (${overallScore}/100) based on verified skills and background.`;
+    : `Student demonstrates a ${matchClassification.toLowerCase()} match (${overallScore}/100) based on verified skills, projects, and background.`;
 
-  const strengths = matchingSkills.length > 0
-    ? matchingSkills.map(s => `Strong competency in ${s}`)
-    : ['Academic background aligns with target category'];
+  // Strengths
+  const strengths: string[] = [];
+  if (matchingSkills.length > 0) {
+    strengths.push(...matchingSkills.slice(0, 3).map(s => `Strong competency in ${s}`));
+  }
+  const topProj = [...relevantProjects].sort((a, b) => b.score - a.score)[0];
+  if (topProj && topProj.title) {
+    const techNote = topProj.matchingTech.length > 0 ? ` using ${topProj.matchingTech.join(', ')}` : '';
+    strengths.push(`Hands-on project experience: "${topProj.title}"${techNote}`);
+  }
+  if (relevantExperience.length > 0 && relevantExperience[0].role) {
+    const orgNote = relevantExperience[0].org ? ` at ${relevantExperience[0].org}` : '';
+    strengths.push(`Practical experience: ${relevantExperience[0].role}${orgNote}`);
+  }
+  if (certs.length > 0) {
+    const certName = typeof certs[0] === 'string' ? certs[0] : certs[0].name;
+    if (certName) strengths.push(`Industry credential: ${certName}`);
+  }
+  if (strengths.length === 0) {
+    strengths.push('Academic background aligns with target category');
+  }
+
+  // Recommendations: highlight projects
+  const highlightProjects: string[] = [];
+  if (topProj && topProj.title) {
+    const techNote = topProj.matchingTech.length > 0
+      ? ` showcasing ${topProj.matchingTech.join(', ')}`
+      : '';
+    highlightProjects.push(`Highlight "${topProj.title}" prominently on your application${techNote}.`);
+  } else if (matchingSkills.length > 0) {
+    highlightProjects.push(`Highlight work involving ${matchingSkills[0]} or core technical competencies.`);
+  } else {
+    highlightProjects.push('Build a targeted portfolio project demonstrating the required tech stack.');
+  }
+
+  // Roadmap
+  const roadmap: string[] = [
+    'Tailor your resume highlighting matching projects, experience, and coursework.',
+    'Review the official application guidelines and prepare supporting docs.',
+  ];
+  if (missingSkills.length > 0) {
+    roadmap.push(`Spend preparation time brushing up on ${missingSkills[0]}.`);
+  }
 
   const reportData: FitReportData = {
     summary: `${opportunity.title} at ${opportunity.organization}: ${rationale}`,
@@ -738,16 +882,10 @@ export function runHeuristicEngine(profile: StudentProfileInput, opportunity: Op
     strengths,
     skill_gaps: missingSkills,
     personalized_recommendations: {
-      roadmap: [
-        'Tailor your resume highlighting matching coursework and skills.',
-        'Review the official application guidelines and prepare supporting docs.',
-        ...(missingSkills.length > 0 ? [`Spend preparation time brushing up on ${missingSkills[0]}.`] : []),
-      ],
-      highlight_projects: [
-        `Highlight work involving ${matchingSkills[0] || 'core technical competencies'}.`,
-      ],
+      roadmap,
+      highlight_projects: highlightProjects,
       application_tips: [
-        'Clearly articulate in your statement how your skills directly support the opportunity goals.',
+        'Clearly articulate in your statement how your project work directly supports the opportunity goals.',
       ],
     },
     final_recommendation_rationale: rationale,
@@ -887,7 +1025,13 @@ export async function evaluateOpportunityFit(params: {
       const parsed = JSON.parse(rawJsonText);
       const validated = fitReportDataSchema.parse(parsed) as FitReportData;
 
-      const hasProfileData = Boolean(profile.education?.trim() || parseSkills(profile.skills).length > 0);
+      const hasProfileData = Boolean(
+        profile.education?.trim() ||
+        extractAllStudentSkills(profile).length > 0 ||
+        (Array.isArray(profile.projects) && profile.projects.length > 0) ||
+        (Array.isArray(profile.experience) && profile.experience.length > 0) ||
+        Boolean(profile.education_details)
+      );
       const rawScore = calculateWeightedScore(validated.score_breakdown);
       const overallScore = validated.mandatory_failure ? Math.min(35, rawScore) : rawScore;
       const eligibilityStatus = determineEligibilityStatus(

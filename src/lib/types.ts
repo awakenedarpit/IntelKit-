@@ -196,7 +196,7 @@ export interface UserProfile {
   portfolio_url?: string;
   education: string;
   education_details?: EducationDetail[];
-  skills: string | string[];
+  skills: string;
   skills_breakdown?: SkillsBreakdown;
   interests: string;
   projects?: ProjectItem[];

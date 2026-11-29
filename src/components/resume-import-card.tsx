@@ -311,15 +311,18 @@ export default function ResumeImportCard({
           });
         }
         const extractedSkillsStr = allSkills(result.skills_breakdown).join(', ');
-        if (extractedSkillsStr && existingProfile.skills && existingProfile.skills !== extractedSkillsStr) {
+        const existingSkillsStr = Array.isArray(existingProfile.skills)
+          ? existingProfile.skills.join(', ')
+          : (existingProfile.skills ?? '');
+        if (extractedSkillsStr && existingSkillsStr && existingSkillsStr !== extractedSkillsStr) {
           detectedConflicts.push({
             field: 'skills',
             label: 'Skills (plain text)',
-            existingValue: existingProfile.skills,
+            existingValue: existingSkillsStr,
             extractedValue: extractedSkillsStr,
             chosen: 'merged',
             mergedValue: Array.from(new Set([
-              ...existingProfile.skills.split(',').map(s => s.trim()),
+              ...existingSkillsStr.split(',').map((s: string) => s.trim()),
               ...allSkills(result.skills_breakdown),
             ])).filter(Boolean).join(', '),
           });

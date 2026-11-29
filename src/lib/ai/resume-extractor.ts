@@ -42,14 +42,14 @@ const stringArray = z.preprocess((val) => {
 // ─── Strict Zod Schemas ─────────────────────────────────────────────────────
 
 export const PersonalInfoSchema = z.object({
-  name: stringOrNull,
-  headline: stringOrNull,
-  email: stringOrNull,
-  phone: stringOrNull,
-  location: stringOrNull,
-  linkedin: stringOrNull,
-  github: stringOrNull,
-  portfolio: stringOrNull,
+  name: z.preprocess((v) => (v ? String(v).trim() : null), z.string().nullable().default(null)),
+  headline: z.preprocess((v) => (v ? String(v).trim() : null), z.string().nullable().default(null)),
+  email: z.preprocess((v) => (v ? String(v).trim() : null), z.string().nullable().default(null)),
+  phone: z.preprocess((v) => (v ? String(v).trim() : null), z.string().nullable().default(null)),
+  location: z.preprocess((v) => (v ? String(v).trim() : null), z.string().nullable().default(null)),
+  linkedin: z.preprocess((v) => (v ? String(v).trim() : null), z.string().nullable().default(null)),
+  github: z.preprocess((v) => (v ? String(v).trim() : null), z.string().nullable().default(null)),
+  portfolio: z.preprocess((v) => (v ? String(v).trim() : null), z.string().nullable().default(null)),
 }).default({});
 
 export const EducationItemSchema = z.object({
@@ -367,7 +367,8 @@ async function callGroq(prompt: string): Promise<string> {
         return result;
       }
     } catch (error) {
-      const err = error instanceof Error ? error : new Error(String(error));
+      const detail = safeProviderError(error);
+      const err = error instanceof Error ? error : new Error(detail);
       const retryable = /\b(429|500|502|503|504)\b|fetch failed|ECONNRESET|ETIMEDOUT|timed out/i.test(err.message);
       if (!retryable || attempt === 2) throw err;
       lastError = err;
@@ -421,7 +422,8 @@ async function callOpenRouter(prompt: string): Promise<string> {
         return result;
       }
     } catch (error) {
-      const err = error instanceof Error ? error : new Error(String(error));
+      const detail = safeProviderError(error);
+      const err = error instanceof Error ? error : new Error(detail);
       const retryable = /\b(429|500|502|503|504)\b|fetch failed|ECONNRESET|ETIMEDOUT|timed out/i.test(err.message);
       if (!retryable || attempt === 2) throw err;
       lastError = err;
@@ -434,15 +436,20 @@ async function callOpenRouter(prompt: string): Promise<string> {
 // ─── Rule-based Heuristic Fallback (Offline / Zero-Config fallback) ───────────
 
 export function extractResumeHeuristically(text: string): ExtractedResume {
-  const lines = text.split('\n').map((l) => l.trim()).filter((l) => l.length > 0);
+  // Normalize tabs to newlines for header parsing if text is space/tab-separated
+  const lines = text
+    .split(/[\r\n]+/)
+    .flatMap((l) => l.split(/[\t|]+/))
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
 
   // Extract Email
   const emailMatch = text.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
   const email = emailMatch ? emailMatch[1] : null;
 
-  // Extract Phone
-  const phoneMatch = text.match(/(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/);
-  const phone = phoneMatch ? phoneMatch[0] : null;
+  // Extract Phone (e.g., +1-555-0100, (555) 555-0100, +91 9876543210, etc.)
+  const phoneMatch = text.match(/(?:\+?\d{1,3}[-.\s]?)?(?:\(?\d{2,4}\)?[-.\s]?)?\d{3,4}[-.\s]?\d{4}/);
+  const phone = phoneMatch ? phoneMatch[0].trim() : null;
 
   // Extract LinkedIn
   const linkedinMatch = text.match(/(?:https?:\/\/)?(?:www\.)?linkedin\.com\/(?:in|pub)\/([a-zA-Z0-9_-]+)/i);
@@ -456,20 +463,20 @@ export function extractResumeHeuristically(text: string): ExtractedResume {
   const portfolioMatch = text.match(/(?:https?:\/\/)(?!(?:www\.)?(?:linkedin|github)\.com)[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/[^\s]*)?/i);
   const portfolio = portfolioMatch ? portfolioMatch[0] : null;
 
-  // Extract Name (typically first non-empty line before email/phone)
+  // Extract Name (typically first non-empty segment before email/phone)
   let name: string | null = null;
   let headline: string | null = null;
-  for (let i = 0; i < Math.min(lines.length, 5); i++) {
+  for (let i = 0; i < Math.min(lines.length, 6); i++) {
     const line = lines[i];
     if (
       line.includes('@') ||
-      line.match(/\d{4}/) ||
+      line.match(/\d{3}/) ||
       line.toLowerCase().startsWith('skills') ||
       line.toLowerCase().startsWith('education')
     ) {
       continue;
     }
-    if (!name && line.length > 2 && line.length < 40 && !line.includes('http')) {
+    if (!name && line.length > 1 && line.length < 50 && !line.includes('http')) {
       // If line is like "John Doe - Software Engineer", split headline
       if (line.includes(' - ')) {
         const parts = line.split(' - ');
@@ -480,7 +487,7 @@ export function extractResumeHeuristically(text: string): ExtractedResume {
       }
       continue;
     }
-    if (name && !headline && line.length > 3 && line.length < 60 && !line.includes('http')) {
+    if (name && !headline && line.length > 3 && line.length < 70 && !line.includes('http')) {
       headline = line;
       break;
     }
@@ -504,7 +511,6 @@ export function extractResumeHeuristically(text: string): ExtractedResume {
     other: [],
   };
 
-  const lowerText = text.toLowerCase();
   const findSkills = (dict: string[]) =>
     dict.filter((skill) => new RegExp(`\\b${skill.replace(/[+.]/g, '\\$&')}\\b`, 'i').test(text));
 

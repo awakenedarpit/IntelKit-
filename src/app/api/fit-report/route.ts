@@ -11,15 +11,31 @@ import {
 } from '@/lib/ai/fit-report-engine';
 import type { Opportunity, StudentProfileInput } from '@/lib/ai/fit-report-engine';
 
+const studentProfileSchema = z.object({
+  id: z.string().optional(),
+  full_name: z.string().optional(),
+  headline: z.string().optional(),
+  phone: z.string().optional(),
+  location: z.string().optional(),
+  linkedin_url: z.string().optional(),
+  github_url: z.string().optional(),
+  portfolio_url: z.string().optional(),
+  education: z.string().optional(),
+  education_details: z.any().optional(),
+  skills: z.union([z.string(), z.array(z.string())]).optional(),
+  skills_breakdown: z.any().optional(),
+  interests: z.union([z.string(), z.array(z.string())]).optional(),
+  projects: z.array(z.any()).optional(),
+  experience: z.array(z.any()).optional(),
+  certifications: z.array(z.any()).optional(),
+  achievements: z.array(z.any()).optional(),
+  resume_path: z.string().optional(),
+}).passthrough();
+
 const postSchema = z.object({
   opportunity_id: z.string().min(1),
   regenerate: z.boolean().optional(),
-  profile: z.object({
-    full_name: z.string().optional(),
-    education: z.string().optional(),
-    skills: z.union([z.string(), z.array(z.string())]).optional(),
-    interests: z.string().optional(),
-  }).optional(),
+  profile: studentProfileSchema.optional(),
 });
 
 /**
@@ -119,21 +135,35 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Opportunity not found' }, { status: 404 });
     }
 
-    // 2. Fetch User Profile
-    let studentProfile: StudentProfileInput = providedProfile || {};
-    if (db && (!studentProfile.education || !studentProfile.skills)) {
+    // 2. Fetch User Profile (including extended fields from resume extraction)
+    let studentProfile: StudentProfileInput = providedProfile ? { ...providedProfile } : {};
+    if (db) {
       const { data: dbProfile } = await db
         .from('profiles')
-        .select('*')
+        .select('id, full_name, display_name, headline, phone, location, linkedin_url, github_url, portfolio_url, education, education_details, skills, skills_breakdown, interests, projects, experience, certifications, achievements, resume_path')
         .eq('id', userId)
         .maybeSingle();
 
       if (dbProfile) {
         studentProfile = {
+          id: userId,
           full_name: studentProfile.full_name || dbProfile.full_name || dbProfile.display_name,
+          headline: studentProfile.headline || dbProfile.headline,
+          phone: studentProfile.phone || dbProfile.phone,
+          location: studentProfile.location || dbProfile.location,
+          linkedin_url: studentProfile.linkedin_url || dbProfile.linkedin_url,
+          github_url: studentProfile.github_url || dbProfile.github_url,
+          portfolio_url: studentProfile.portfolio_url || dbProfile.portfolio_url,
           education: studentProfile.education || dbProfile.education,
+          education_details: studentProfile.education_details || dbProfile.education_details,
           skills: studentProfile.skills || dbProfile.skills,
+          skills_breakdown: studentProfile.skills_breakdown || dbProfile.skills_breakdown,
           interests: studentProfile.interests || dbProfile.interests,
+          projects: studentProfile.projects || dbProfile.projects,
+          experience: studentProfile.experience || dbProfile.experience,
+          certifications: studentProfile.certifications || dbProfile.certifications,
+          achievements: studentProfile.achievements || dbProfile.achievements,
+          resume_path: studentProfile.resume_path || dbProfile.resume_path,
         };
       }
     }

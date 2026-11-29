@@ -1,9 +1,20 @@
-node_modules
-.next
-out
+# Secrets
 .env
-.env.local
-.env.*.local
-.vercel
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+.venv/
+venv/
+
+# Build
+dist/
+build/
+.next/
+out/
+.vercel/
+
+# OS
 .DS_Store
 npm-debug.log*

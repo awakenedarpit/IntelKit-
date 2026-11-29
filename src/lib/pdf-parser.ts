@@ -1,4 +1,5 @@
 import { PDFParse } from 'pdf-parse';
+import zlib from 'zlib';
 
 export interface ExtractedPdfSection {
   title: string;
@@ -113,6 +114,66 @@ export function detectSections(fullText: string): ExtractedPdfSection[] {
 }
 
 /**
+ * Direct stream extractor that parses text streams without requiring external worker scripts.
+ * Used as a fallback when pdf-parse encounters worker or bundler resolution issues.
+ */
+export function extractTextDirectFromStreams(buffer: Buffer): {
+  text: string;
+  pageCount: number;
+  pages: { pageNumber: number; text: string }[];
+  isScanned: boolean;
+} {
+  const content = buffer.toString('binary');
+  const pageMatches = content.match(/\/Type\s*\/Page\b/g);
+  const countMatch = content.match(/\/Count\s+(\d+)/);
+  const pageCount = pageMatches ? pageMatches.length : (countMatch ? parseInt(countMatch[1], 10) : 1);
+
+  const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+  let match;
+  let fullText = '';
+  const collectedChunks: string[] = [];
+
+  while ((match = streamRegex.exec(content)) !== null) {
+    const rawStream = Buffer.from(match[1], 'binary');
+    let textChunk = '';
+    try {
+      const decompressed = zlib.inflateSync(rawStream);
+      textChunk = decompressed.toString('utf-8');
+    } catch {
+      textChunk = rawStream.toString('utf-8');
+    }
+
+    const streamText: string[] = [];
+    const tjRegex = /\(([^)]+)\)\s*Tj/g;
+    let m;
+    while ((m = tjRegex.exec(textChunk)) !== null) {
+      streamText.push(m[1].replace(/\\([()\\])/g, '$1'));
+    }
+    const tjArrayRegex = /\[([^\]]+)\]\s*TJ/g;
+    while ((m = tjArrayRegex.exec(textChunk)) !== null) {
+      const inner = m[1].match(/\(([^)]+)\)/g);
+      if (inner) {
+        streamText.push(inner.map((s) => s.slice(1, -1).replace(/\\([()\\])/g, '$1')).join(' '));
+      }
+    }
+    if (streamText.length > 0) {
+      const joined = streamText.join(' ');
+      collectedChunks.push(joined);
+      fullText += joined + '\n';
+    }
+  }
+
+  const cleanedText = fullText.trim();
+  const isScanned = cleanedText.length < 40 || (pageCount > 0 && cleanedText.length / pageCount < 20);
+
+  const pages = collectedChunks.length > 0
+    ? collectedChunks.map((chunk, idx) => ({ pageNumber: idx + 1, text: chunk }))
+    : [{ pageNumber: 1, text: cleanedText }];
+
+  return { text: cleanedText, pageCount: Math.max(1, pageCount), pages, isScanned };
+}
+
+/**
  * Parses a PDF buffer or ArrayBuffer and returns structured text, page count,
  * section breakdown, and scanned-document flag.
  */
@@ -167,10 +228,24 @@ export async function parsePdf(
         creator: typeof infoResult.info.Creator === 'string' ? infoResult.info.Creator : undefined,
       } : undefined,
     };
-  } catch (error) {
-    // If standard parsing fails (e.g. encrypted or complex compression), throw informative error
-    const msg = error instanceof Error ? error.message : String(error);
-    throw new Error(`Failed to parse PDF: ${msg}`);
+  } catch (_error) {
+    // If standard parsing fails (e.g. Next.js fake worker load, serverless bundle),
+    // fallback seamlessly to direct stream extraction
+    try {
+      const fallback = extractTextDirectFromStreams(buffer);
+      const sections = detectSections(fallback.text);
+      return {
+        text: fallback.text,
+        pageCount: fallback.pageCount,
+        pages: fallback.pages,
+        isScanned: fallback.isScanned,
+        sections,
+        characterCount: fallback.text.length,
+      };
+    } catch (fallbackError) {
+      const msg = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+      throw new Error(`Failed to parse PDF: ${msg}`);
+    }
   } finally {
     if (parser) {
       await parser.destroy().catch(() => {});
