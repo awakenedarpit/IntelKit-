@@ -26,17 +26,17 @@ export const metadata: Metadata = {
   title: 'IntelKit – Discover Opportunities with AI',
   description: 'Discover opportunities, analyze your resume with AI, track applications, and never miss a deadline.',
   alternates: {
-    canonical: 'https://intelkit.awakenarpit.xyz',
+    canonical: 'https://intelkit.awakenedarpit.xyz/',
   },
   openGraph: {
     type: 'website',
     siteName: 'IntelKit',
     title: 'IntelKit – Discover Opportunities with AI',
     description: 'AI-powered opportunity discovery and career intelligence.',
-    url: 'https://intelkit.awakenarpit.xyz',
+    url: 'https://intelkit.awakenedarpit.xyz/',
     images: [
       {
-        url: 'https://intelkit.awakenarpit.xyz/og-image.png',
+        url: 'https://intelkit.awakenedarpit.xyz/og-image.png',
         width: 1200,
         height: 630,
         alt: 'IntelKit — AI-powered opportunity discovery and career intelligence platform',
@@ -47,7 +47,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'IntelKit – Discover Opportunities with AI',
     description: 'AI-powered opportunity discovery and career intelligence.',
-    images: ['https://intelkit.awakenarpit.xyz/og-image.png'],
+    images: ['https://intelkit.awakenedarpit.xyz/og-image.png'],
   },
 };
 
@@ -269,7 +269,7 @@ export default async function Home() {
               Transparent Policies &amp; Contact
             </h2>
             <p style={{ margin: 0, color: '#475569', fontSize: 13, lineHeight: 1.6 }}>
-              IntelKit is operated at <strong>https://intelkit.awakenarpit.xyz</strong>. Review our{' '}
+              IntelKit is operated at <strong>https://intelkit.awakenedarpit.xyz</strong>. Review our{' '}
               <Link href="/privacy" style={{ color: '#0F6593', fontWeight: 700, textDecoration: 'underline' }}>
                 Privacy Policy
               </Link>{' '}

@@ -4,17 +4,17 @@ import { ArrowLeft, FileText, AlertTriangle, Users, Scale } from 'lucide-react';
 
 export const metadata: Metadata = {
   title: 'Terms of Service — IntelKit',
-  description: 'Terms of Service for IntelKit (https://intelkit.awakenarpit.xyz), covering account responsibilities, permitted use, AI limitations, resume ownership, and contact info.',
-  alternates: { canonical: 'https://intelkit.awakenarpit.xyz/terms' },
+  description: 'Terms of Service for IntelKit (https://intelkit.awakenedarpit.xyz), covering account responsibilities, permitted use, AI limitations, resume ownership, and contact info.',
+  alternates: { canonical: 'https://intelkit.awakenedarpit.xyz/terms' },
   openGraph: {
     type: 'website',
     siteName: 'IntelKit',
     title: 'Terms of Service — IntelKit',
     description: 'Free and transparent access, acceptable use, AI disclaimers, and font/icon licensing for IntelKit.',
-    url: 'https://intelkit.awakenarpit.xyz/terms',
+    url: 'https://intelkit.awakenedarpit.xyz/terms',
     images: [
       {
-        url: 'https://intelkit.awakenarpit.xyz/og-image.png',
+        url: 'https://intelkit.awakenedarpit.xyz/og-image.png',
         width: 1200,
         height: 630,
         alt: 'IntelKit Terms of Service',
@@ -25,7 +25,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'Terms of Service — IntelKit',
     description: 'Free and transparent access, acceptable use, AI disclaimers, and font/icon licensing for IntelKit.',
-    images: ['https://intelkit.awakenarpit.xyz/og-image.png'],
+    images: ['https://intelkit.awakenedarpit.xyz/og-image.png'],
   },
 };
 
@@ -53,7 +53,7 @@ export default function TermsOfServicePage() {
             1. Acceptance of Terms &amp; Account Responsibilities
           </h2>
           <p style={{ margin: 0 }}>
-            By accessing or using IntelKit (<code>https://intelkit.awakenarpit.xyz</code>), you agree to these Terms of Service and our{' '}
+            By accessing or using IntelKit (<code>https://intelkit.awakenedarpit.xyz</code>), you agree to these Terms of Service and our{' '}
             <Link href="/privacy" style={{ color: '#0F6593', fontWeight: 700, textDecoration: 'underline' }}>
               Privacy Policy
             </Link>
@@ -132,7 +132,7 @@ export default function TermsOfServicePage() {
             <a href="mailto:raj2010arpit@gmail.com" style={{ color: '#0F6593', fontWeight: 700, textDecoration: 'underline' }}>
               raj2010arpit@gmail.com
             </a>{' '}
-            (<code>https://intelkit.awakenarpit.xyz</code>).
+            (<code>https://intelkit.awakenedarpit.xyz</code>).
           </p>
         </section>
       </div>

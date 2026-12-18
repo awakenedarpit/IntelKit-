@@ -313,7 +313,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <a href="mailto:raj2010arpit@gmail.com" style={{ color: '#0F6593', textDecoration: 'underline' }}>
                   raj2010arpit@gmail.com
                 </a>{' '}
-                · Production URL: https://intelkit.awakenarpit.xyz
+                · Production URL: https://intelkit.awakenedarpit.xyz
               </span>
               <span>
                 <strong>Font &amp; Icon Licenses:</strong> Google Fonts (SIL OFL 1.1) · Lucide Icons (ISC License)
@@ -992,7 +992,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <a href="mailto:raj2010arpit@gmail.com" className="ik-footer-link" style={{ color: '#063D2E', textDecoration: 'underline' }}>
                   raj2010arpit@gmail.com
                 </a>{' '}
-                · https://intelkit.awakenarpit.xyz
+                · https://intelkit.awakenedarpit.xyz
               </span>
               <span>
                 <strong>Font &amp; Icon Licenses:</strong> Google Fonts (SIL OFL 1.1) · Lucide Icons (ISC License)

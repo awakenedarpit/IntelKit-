@@ -5,16 +5,16 @@ import { ArrowLeft, Shield, Trash2, Mail, Database, Cpu } from 'lucide-react';
 export const metadata: Metadata = {
   title: 'Privacy Policy — IntelKit',
   description: 'How IntelKit collects, processes, and protects your data, including Google OAuth authentication, email auth, resume uploads, AI processing, cookies, and deletion rights.',
-  alternates: { canonical: 'https://intelkit.awakenarpit.xyz/privacy' },
+  alternates: { canonical: 'https://intelkit.awakenedarpit.xyz/privacy' },
   openGraph: {
     type: 'website',
     siteName: 'IntelKit',
     title: 'Privacy Policy — IntelKit',
     description: 'How IntelKit collects, processes, and protects your data, with zero third-party ad-tech trackers.',
-    url: 'https://intelkit.awakenarpit.xyz/privacy',
+    url: 'https://intelkit.awakenedarpit.xyz/privacy',
     images: [
       {
-        url: 'https://intelkit.awakenarpit.xyz/og-image.png',
+        url: 'https://intelkit.awakenedarpit.xyz/og-image.png',
         width: 1200,
         height: 630,
         alt: 'IntelKit Privacy Policy',
@@ -25,7 +25,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'Privacy Policy — IntelKit',
     description: 'How IntelKit collects, processes, and protects your data, with zero third-party ad-tech trackers.',
-    images: ['https://intelkit.awakenarpit.xyz/og-image.png'],
+    images: ['https://intelkit.awakenedarpit.xyz/og-image.png'],
   },
 };
 
@@ -150,7 +150,7 @@ export default function PrivacyPolicyPage() {
             7. Operator &amp; Business Contact Details
           </h2>
           <p style={{ margin: 0 }}>
-            <strong>Product:</strong> IntelKit (https://intelkit.awakenarpit.xyz)<br />
+            <strong>Product:</strong> IntelKit (https://intelkit.awakenedarpit.xyz)<br />
             <strong>Privacy &amp; Data Requests:</strong>{' '}
             <a href="mailto:raj2010arpit@gmail.com" style={{ color: '#0F6593', fontWeight: 700, textDecoration: 'underline' }}>
               raj2010arpit@gmail.com

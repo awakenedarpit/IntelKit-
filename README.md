@@ -13,9 +13,9 @@
 </p>
 
 <p align="center">
-  <a href="https://intelkit.awakenarpit.xyz/">Production App</a> ·
-  <a href="https://intelkit.awakenarpit.xyz/privacy">Privacy Policy</a> ·
-  <a href="https://intelkit.awakenarpit.xyz/terms">Terms of Service</a> ·
+  <a href="https://intelkit.awakenedarpit.xyz/">Production App</a> ·
+  <a href="https://intelkit.awakenedarpit.xyz/privacy">Privacy Policy</a> ·
+  <a href="https://intelkit.awakenedarpit.xyz/terms">Terms of Service</a> ·
   <a href="https://github.com/awakenedarpit/intelkit./issues">Report a Bug</a>
 </p>
 
@@ -28,7 +28,7 @@ IntelKit brings opportunity discovery, AI resume parsing, personalized fit evalu
 - **Public Homepage & Legal Pages**: `/`, `/privacy`, `/terms`, and `/cookies` are publicly accessible for visitors and Google OAuth verification.
 - **Protected Workspace**: All workspace routes (`/discover`, `/smart-filter`, `/community`, `/saved`, `/tracker`, `/reminders`, `/ai-reports`, `/notifications`, `/profile`, `/settings`, `/opportunities/[id]`) require Supabase authentication (Email/Password or Google OAuth) via `src/middleware.ts`.
 
-> **Project status:** Actively developed and ready for Vercel custom-domain deployment (`https://intelkit.awakenarpit.xyz`). AI-extracted information is an informational aid; always verify official deadlines, eligibility, and application instructions on the host website.
+> **Project status:** Actively developed and ready for Vercel custom-domain deployment (`https://intelkit.awakenedarpit.xyz`). AI-extracted information is an informational aid; always verify official deadlines, eligibility, and application instructions on the host website.
 
 ---
 
@@ -159,7 +159,7 @@ Run the SQL migrations in `supabase/migrations/` in filename order inside the Su
 
 In **Supabase Dashboard → Authentication**:
 - Enable **Google** provider under **Providers** (with your Google OAuth Client ID & Secret).
-- Set **Site URL** to `https://intelkit.awakenarpit.xyz` and add `https://intelkit.awakenarpit.xyz/auth/callback` (and `http://localhost:3000/auth/callback` for local dev) to **Redirect URLs**.
+- Set **Site URL** to `https://intelkit.awakenedarpit.xyz` and add `https://intelkit.awakenedarpit.xyz/auth/callback` (and `http://localhost:3000/auth/callback` for local dev) to **Redirect URLs**.
 - Optionally configure **Resend SMTP** under **Project Settings → Auth → SMTP Settings**.
 
 ### 4. Run & Verify
@@ -188,7 +188,7 @@ See [`.env.example`](.env.example) for the complete template:
 | `GROQ_API_KEY`, `GROQ_MODEL` | Optional Groq fallback |
 | `FIRECRAWL_API_KEY`, `FIRECRAWL_API_BASE_URL` | Optional Firecrawl scraping |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_ALLOWED_CHAT_IDS` | Optional Telegram bot integration |
-| `APP_BASE_URL`, `NEXT_PUBLIC_SITE_URL` | Public app origin (`https://intelkit.awakenarpit.xyz` in prod) |
+| `APP_BASE_URL`, `NEXT_PUBLIC_SITE_URL` | Public app origin (`https://intelkit.awakenedarpit.xyz` in prod) |
 | `CRON_SECRET` | Bearer secret for protected worker/cron endpoints |
 | `RESEND_API_KEY`, `FEEDBACK_TO_EMAIL`, `FEEDBACK_FROM_EMAIL` | Optional Resend feedback & notification emails |
 | `UNSUBSCRIBE_SECRET` | Optional HMAC secret for one-click unsubscribe links |
