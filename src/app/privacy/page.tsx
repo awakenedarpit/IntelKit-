@@ -6,6 +6,27 @@ export const metadata: Metadata = {
   title: 'Privacy Policy — IntelKit',
   description: 'How IntelKit collects, processes, and protects your data, including Google OAuth authentication, email auth, resume uploads, AI processing, cookies, and deletion rights.',
   alternates: { canonical: 'https://intelkit.awakenarpit.xyz/privacy' },
+  openGraph: {
+    type: 'website',
+    siteName: 'IntelKit',
+    title: 'Privacy Policy — IntelKit',
+    description: 'How IntelKit collects, processes, and protects your data, with zero third-party ad-tech trackers.',
+    url: 'https://intelkit.awakenarpit.xyz/privacy',
+    images: [
+      {
+        url: 'https://intelkit.awakenarpit.xyz/og-image.png',
+        width: 1200,
+        height: 630,
+        alt: 'IntelKit Privacy Policy',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Privacy Policy — IntelKit',
+    description: 'How IntelKit collects, processes, and protects your data, with zero third-party ad-tech trackers.',
+    images: ['https://intelkit.awakenarpit.xyz/og-image.png'],
+  },
 };
 
 export default function PrivacyPolicyPage() {

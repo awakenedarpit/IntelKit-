@@ -20,19 +20,24 @@ import { createClient } from '@/lib/supabase/client';
 export function OpportunityCardActions({
   opportunity: o,
   tracked,
+  completed = false,
   reminderSet,
   onTracked,
+  onCompleted,
   onReminderSet,
   onNotice,
 }: {
   opportunity: Opportunity;
   tracked: boolean;
+  completed?: boolean;
   reminderSet: boolean;
   onTracked?: (opportunityId: string) => void;
+  onCompleted?: (opportunityId: string) => void;
   onReminderSet?: (opportunityId: string) => void;
   onNotice?: (message: string) => void;
 }) {
   const [trackBusy, setTrackBusy] = useState(false);
+  const [completeBusy, setCompleteBusy] = useState(false);
   const [reminderBusy, setReminderBusy] = useState(false);
 
   const deadline = formatDeadlineDisplay(o.deadline, 'short', 'Not specified');
@@ -89,6 +94,42 @@ export function OpportunityCardActions({
       onNotice?.(error instanceof Error ? error.message : 'Could not track application.');
     } finally {
       setTrackBusy(false);
+    }
+  }
+
+  async function handleMarkCompleted() {
+    if (completeBusy || completed) return;
+    setCompleteBusy(true);
+    onNotice?.('');
+    try {
+      const supabase = createClient();
+      const { data: { user }, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      if (!user) {
+        onNotice?.('Please sign in to mark opportunities as completed.');
+        return;
+      }
+
+      const res = await fetch('/api/applications', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          opportunity_id: o.id,
+          application_status: 'Applied',
+          applied_at: new Date().toISOString(),
+          opportunity: o,
+        }),
+      });
+      const data = await safeReadJson<{ ok?: boolean; error?: string }>(res);
+      if (!res.ok) {
+        throw new Error(data?.error || 'Could not mark opportunity as completed.');
+      }
+      onTracked?.(o.id);
+      onCompleted?.(o.id);
+    } catch (error) {
+      onNotice?.(error instanceof Error ? error.message : 'Could not mark opportunity as completed.');
+    } finally {
+      setCompleteBusy(false);
     }
   }
 
@@ -244,6 +285,42 @@ export function OpportunityCardActions({
       >
         <BrainCircuit size={13} /> Fit Report
       </Link>
+
+      {completed ? (
+        <span
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 5,
+            padding: '6px 10px',
+            borderRadius: 8,
+            fontSize: 12,
+            fontWeight: 600,
+            background: '#DCFCE7',
+            color: '#166534',
+            border: '1px solid #86EFAC',
+          }}
+        >
+          <CheckCircle2 size={13} /> Completed
+        </span>
+      ) : (
+        <button
+          type="button"
+          className="button"
+          style={{
+            padding: '6px 10px',
+            fontSize: 12,
+            gap: 5,
+            background: '#ECFDF5',
+            color: '#047857',
+            border: '1px solid #A7F3D0',
+          }}
+          disabled={completeBusy}
+          onClick={() => void handleMarkCompleted()}
+        >
+          <CheckCircle2 size={13} /> {completeBusy ? 'Completing…' : 'Mark Completed'}
+        </button>
+      )}
 
       {externalUrl !== '#' && (
         <a

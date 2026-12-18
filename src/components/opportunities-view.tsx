@@ -40,6 +40,7 @@ export function OpportunitiesView({
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('All');
   const [sort, setSort] = useState('recommended');
   const [trackedIds, setTrackedIds] = useState<Set<string>>(new Set());
+  const [completedIds, setCompletedIds] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     let active = true;
@@ -49,21 +50,24 @@ export function OpportunitiesView({
         const { data: { user } } = await supabase.auth.getUser();
         if (!user || !active) return;
 
+        const completedStatuses = new Set(['applied', 'under review', 'shortlisted', 'interview round', 'selected', 'rejected', 'withdrawn', 'completed']);
         const res = await fetch('/api/applications');
         if (res.ok) {
-          const json = await safeReadJson<{ applications?: Array<{ opportunity_id?: string }> }>(res);
+          const json = await safeReadJson<{ applications?: Array<{ opportunity_id?: string; application_status?: string }> }>(res);
           if (active && Array.isArray(json?.applications)) {
             setTrackedIds(new Set(json.applications.map((a) => String(a.opportunity_id || '')).filter(Boolean)));
+            setCompletedIds(new Set(json.applications.filter((a) => completedStatuses.has(String(a.application_status || '').trim().toLowerCase())).map((a) => String(a.opportunity_id || '')).filter(Boolean)));
             return;
           }
         }
 
         const { data } = await supabase
           .from('user_applications')
-          .select('opportunity_id')
+          .select('opportunity_id, application_status')
           .eq('user_id', user.id);
         if (active && Array.isArray(data)) {
           setTrackedIds(new Set(data.map((a) => String(a.opportunity_id || '')).filter(Boolean)));
+          setCompletedIds(new Set(data.filter((a) => completedStatuses.has(String(a.application_status || '').trim().toLowerCase())).map((a) => String(a.opportunity_id || '')).filter(Boolean)));
         }
       } catch {
         // Keep Discover feed usable even if tracker lookup fails
@@ -288,8 +292,14 @@ export function OpportunitiesView({
             <OpportunityCard
               key={o.id}
               opportunity={o}
+              initialSaved={savedOnly}
               initialTracked={trackedIds.has(o.id)}
+              initialCompleted={completedIds.has(o.id)}
               onTracked={(id) => setTrackedIds((prev) => new Set(prev).add(id))}
+              onCompleted={(id) => {
+                setTrackedIds((prev) => new Set(prev).add(id));
+                setCompletedIds((prev) => new Set(prev).add(id));
+              }}
             />
           ))}
         </div>

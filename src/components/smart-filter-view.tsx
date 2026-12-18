@@ -299,8 +299,13 @@ export function SmartFilterView({ items }: { items: Opportunity[] }) {
                     key={o.id}
                     opportunity={o}
                     initialTracked={trackedIds.has(o.id)}
+                    initialCompleted={completedIds.has(o.id)}
                     initialReminderSet={reminderIds.has(o.id)}
                     onTracked={(id) => setTrackedIds((prev) => new Set(prev).add(id))}
+                    onCompleted={(id) => {
+                      setTrackedIds((prev) => new Set(prev).add(id));
+                      setCompletedIds((prev) => new Set(prev).add(id));
+                    }}
                     onReminderSet={(id) => setReminderIds((prev) => new Set(prev).add(id))}
                   />
                 ))}

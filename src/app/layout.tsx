@@ -5,9 +5,33 @@ import { CookieConsentBanner } from '@/components/cookie-consent-banner';
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://intelkit.awakenarpit.xyz'),
-  title: 'IntelKit — Discover • Prepare • Grow',
-  description: 'AI-powered opportunity discovery, resume profile extraction, fit reports, smart deadline reminders, and application tracking for students and builders.',
   applicationName: 'IntelKit',
+  title: 'IntelKit – Discover Opportunities with AI',
+  description: 'Discover opportunities, analyze your resume with AI, track applications, and never miss a deadline.',
+  alternates: {
+    canonical: 'https://intelkit.awakenarpit.xyz',
+  },
+  openGraph: {
+    type: 'website',
+    siteName: 'IntelKit',
+    title: 'IntelKit – Discover Opportunities with AI',
+    description: 'AI-powered opportunity discovery and career intelligence.',
+    url: 'https://intelkit.awakenarpit.xyz',
+    images: [
+      {
+        url: 'https://intelkit.awakenarpit.xyz/og-image.png',
+        width: 1200,
+        height: 630,
+        alt: 'IntelKit — AI-powered opportunity discovery and career intelligence platform',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'IntelKit – Discover Opportunities with AI',
+    description: 'AI-powered opportunity discovery and career intelligence.',
+    images: ['https://intelkit.awakenarpit.xyz/og-image.png'],
+  },
   icons: { icon: '/icon.svg' },
   verification: {
     google: 'mV-nR3_Q-EEzO_gHMgQUf9y2z7Vzy8YSkzQuJGB_1UU',

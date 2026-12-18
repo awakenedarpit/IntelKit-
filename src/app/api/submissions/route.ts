@@ -5,6 +5,7 @@ import { getAdminSupabase } from '@/lib/supabase';
 import { createClient } from '@/lib/supabase/server';
 import { isValidHttpUrl } from '@/lib/security';
 import { scrapeUrl, extractOpportunity } from '@/lib/ingest';
+import { enrichOpportunitiesWithContributors } from '@/lib/opportunity-lookup';
 import type { Opportunity, OpportunitySubmission } from '@/lib/types';
 
 const postSchema = z.object({
@@ -91,6 +92,22 @@ async function resolveContributorName(
     // Ignore auth metadata fallback errors
   }
 
+  try {
+    if (db.auth?.admin?.getUserById) {
+      const { data } = await db.auth.admin.getUserById(userId);
+      const adminUser = data?.user;
+      if (adminUser) {
+        const adminName =
+          (typeof adminUser.user_metadata?.full_name === 'string' && adminUser.user_metadata.full_name.trim()) ||
+          (typeof adminUser.user_metadata?.name === 'string' && adminUser.user_metadata.name.trim()) ||
+          (typeof adminUser.email === 'string' && adminUser.email.includes('@') ? adminUser.email.split('@')[0] : null);
+        if (adminName) return adminName;
+      }
+    }
+  } catch {
+    // Ignore auth admin lookup errors
+  }
+
   return 'Community Member';
 }
 
@@ -98,42 +115,12 @@ async function enrichContributorNames(
   db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
   opps: Opportunity[],
 ): Promise<Opportunity[]> {
-  const uuidsToResolve = Array.from(
-    new Set(
-      opps
-        .filter(o => !o.submitted_by_name && isUuid(o.submitted_by))
-        .map(o => o.submitted_by as string),
-    ),
-  );
-
-  const nameMap = new Map<string, string>();
-  if (uuidsToResolve.length > 0) {
-    try {
-      const { data: profiles } = await db
-        .from('profiles')
-        .select('id, full_name, display_name')
-        .in('id', uuidsToResolve);
-
-      for (const p of profiles || []) {
-        const name =
-          (typeof p.full_name === 'string' && p.full_name.trim()) ||
-          (typeof p.display_name === 'string' && p.display_name.trim()) ||
-          null;
-        if (name && typeof p.id === 'string') {
-          nameMap.set(p.id, name);
-        }
-      }
-    } catch {
-      // Non-fatal
-    }
-  }
-
-  return opps.map(o => ({
+  const enriched = await enrichOpportunitiesWithContributors(db, opps);
+  return enriched.map(o => ({
     ...o,
     url: o.url ? toExternalUrl(o.url) : o.url,
     submitted_by_name:
       o.submitted_by_name ||
-      (o.submitted_by && nameMap.get(o.submitted_by)) ||
       (o.submitted_by && !isUuid(o.submitted_by) ? o.submitted_by : null) ||
       'Community Member',
   }));

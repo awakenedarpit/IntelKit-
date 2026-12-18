@@ -122,7 +122,9 @@ export default function CommunityPage() {
   // User state & tracking
   const [user, setUser] = useState<{ id: string } | null>(null);
   const [trackedIds, setTrackedIds] = useState<Set<string>>(new Set());
+  const [completedIds, setCompletedIds] = useState<Set<string>>(new Set());
   const [trackingLoadingId, setTrackingLoadingId] = useState<string | null>(null);
+  const [completingLoadingId, setCompletingLoadingId] = useState<string | null>(null);
   const [mySubmissions, setMySubmissions] = useState<OpportunitySubmission[]>([]);
   const [showMySubmissions, setShowMySubmissions] = useState(false);
 
@@ -177,11 +179,13 @@ export default function CommunityPage() {
       if (currentUser) {
         const { data: appData } = await supabase
           .from('user_applications')
-          .select('opportunity_id')
+          .select('opportunity_id, application_status')
           .eq('user_id', currentUser.id);
 
         if (appData) {
+          const completedStatuses = new Set(['applied', 'under review', 'shortlisted', 'interview round', 'selected', 'rejected', 'withdrawn', 'completed']);
           setTrackedIds(new Set(appData.map(a => a.opportunity_id)));
+          setCompletedIds(new Set(appData.filter(a => completedStatuses.has(String((a as { application_status?: string }).application_status || '').trim().toLowerCase())).map(a => a.opportunity_id)));
         }
 
         void loadMySubmissions();
@@ -250,6 +254,55 @@ export default function CommunityPage() {
   useEffect(() => {
     void loadOpportunities();
   }, [loadOpportunities]);
+
+  async function handleMarkCompleted(opp: Opportunity) {
+    if (!user) {
+      showToast('Please sign in to mark opportunities as completed.', true);
+      return;
+    }
+
+    setCompletingLoadingId(opp.id);
+    try {
+      const res = await fetch('/api/applications', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          opportunity_id: opp.id,
+          application_status: 'Applied',
+          applied_at: new Date().toISOString(),
+          personal_notes: 'Marked completed from Community Pool',
+          opportunity: opp,
+        }),
+      });
+
+      if (!res.ok) {
+        const supabase = createClient();
+        const { error: dbErr } = await supabase
+          .from('user_applications')
+          .upsert(
+            {
+              user_id: user.id,
+              opportunity_id: opp.id,
+              application_status: 'Applied',
+              applied_at: new Date().toISOString(),
+              opportunity: opp,
+              deadline: opp.deadline || null,
+              personal_notes: 'Marked completed from Community Pool',
+            },
+            { onConflict: 'user_id,opportunity_id' },
+          );
+        if (dbErr) throw dbErr;
+      }
+
+      setTrackedIds(prev => new Set(prev).add(opp.id));
+      setCompletedIds(prev => new Set(prev).add(opp.id));
+      showToast(`Marked "${opp.title}" as completed!`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not mark as completed.', true);
+    } finally {
+      setCompletingLoadingId(null);
+    }
+  }
 
   // Track Application Handler
   async function handleTrackApplication(opp: Opportunity) {
@@ -823,6 +876,29 @@ export default function CommunityPage() {
                     ) : (
                       <>
                         <BriefcaseBusiness size={13} /> Track Application
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="comm-track-btn"
+                    style={
+                      completedIds.has(o.id)
+                        ? { background: '#DCFCE7', color: '#166534', borderColor: '#86EFAC' }
+                        : { background: '#ECFDF5', color: '#047857', borderColor: '#A7F3D0' }
+                    }
+                    onClick={() => void handleMarkCompleted(o)}
+                    disabled={completingLoadingId === o.id || completedIds.has(o.id)}
+                    aria-label={`Mark ${o.title} as completed`}
+                  >
+                    {completedIds.has(o.id) ? (
+                      <>
+                        <Check size={13} /> Completed
+                      </>
+                    ) : (
+                      <>
+                        <Check size={13} /> {completingLoadingId === o.id ? 'Saving…' : 'Mark Completed'}
                       </>
                     )}
                   </button>

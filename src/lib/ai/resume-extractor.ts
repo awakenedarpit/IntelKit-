@@ -282,6 +282,19 @@ function isModelUnavailableError(error: unknown): boolean {
   return getGeminiStatus(error) === 404 || /model .* not found|model is not available|not supported for generatecontent/i.test(message);
 }
 
+function isTimeoutError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /timed out|timeout|AbortError|TimeoutError/i.test(message);
+}
+
+function looksGarbledText(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return true;
+  const words = trimmed.match(/[a-zA-Z]{2,}/g) || [];
+  // If we have very few real alphabetic words relative to length, text is likely CID-garbled
+  return words.length < 10 || (trimmed.length > 100 && words.join('').length / trimmed.length < 0.25);
+}
+
 // ─── Provider Implementations ───────────────────────────────────────────────
 
 const RESUME_EXTRACTION_PROMPT = `Extract comprehensive structured student resume data into valid JSON matching this schema:
@@ -392,7 +405,7 @@ async function callGemini(
       return text;
     } catch (error) {
       lastError = error;
-      if (!isTransientGeminiError(error) || attempt === 1) break;
+      if (isTimeoutError(error) || !isTransientGeminiError(error) || attempt === 1) break;
       await sleep(1000 * 2 ** attempt);
     }
   }
@@ -405,31 +418,41 @@ async function callGroq(prompt: string): Promise<string> {
 
   const model = process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
   let lastError: Error | undefined;
+  let useJsonMode = true;
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
+      const payload: Record<string, unknown> = {
+        model,
+        messages: [
+          { role: 'system', content: 'You are an expert resume parsing engine. Return only valid JSON conforming strictly to the requested schema.' },
+          { role: 'user', content: prompt },
+        ],
+        max_tokens: EXTRACTION_MAX_TOKENS,
+        temperature: 0.1,
+      };
+      if (useJsonMode) {
+        payload.response_format = { type: 'json_object' };
+      }
+
       const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: 'system', content: 'You are an expert resume parsing engine. Return only valid JSON conforming strictly to the requested schema.' },
-            { role: 'user', content: prompt },
-          ],
-          response_format: { type: 'json_object' },
-          max_tokens: EXTRACTION_MAX_TOKENS,
-          temperature: 0.1,
-        }),
+        body: JSON.stringify(payload),
         signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
       });
 
       const body = await response.json().catch(() => ({}));
       if (!response.ok) {
         const detail = body?.error?.message || `HTTP ${response.status}`;
+        const code = body?.error?.code || '';
+        if (response.status === 400 && useJsonMode && /json_validate_failed|response_format/i.test(`${code} ${detail}`)) {
+          useJsonMode = false;
+          continue;
+        }
         const error = new Error(`Groq request failed (${response.status}): ${detail}`);
         if (![429, 500, 502, 503, 504].includes(response.status) || attempt === 2) throw error;
         lastError = error;
@@ -746,7 +769,12 @@ export async function extractResume(input: {
   const startedAt = Date.now();
   const isScanned = parsedPdf.isScanned;
   const trimmedText = parsedPdf.text.trim();
-  const useInlinePdf = Boolean(pdfBuffer && pdfBuffer.length > 0 && (isScanned || trimmedText.length < 400));
+  const useInlinePdf = Boolean(
+    pdfBuffer &&
+    pdfBuffer.length > 0 &&
+    pdfBuffer.length <= 4 * 1024 * 1024 &&
+    (isScanned || trimmedText.length < 400 || looksGarbledText(trimmedText)),
+  );
 
   console.info(
     `[resume-extractor][${requestId}] Starting extraction (pages=${parsedPdf.pageCount}, chars=${parsedPdf.characterCount}, isScanned=${isScanned}, inlinePdf=${useInlinePdf})`,

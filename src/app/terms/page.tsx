@@ -6,6 +6,27 @@ export const metadata: Metadata = {
   title: 'Terms of Service — IntelKit',
   description: 'Terms of Service for IntelKit (https://intelkit.awakenarpit.xyz), covering account responsibilities, permitted use, AI limitations, resume ownership, and contact info.',
   alternates: { canonical: 'https://intelkit.awakenarpit.xyz/terms' },
+  openGraph: {
+    type: 'website',
+    siteName: 'IntelKit',
+    title: 'Terms of Service — IntelKit',
+    description: 'Free and transparent access, acceptable use, AI disclaimers, and font/icon licensing for IntelKit.',
+    url: 'https://intelkit.awakenarpit.xyz/terms',
+    images: [
+      {
+        url: 'https://intelkit.awakenarpit.xyz/og-image.png',
+        width: 1200,
+        height: 630,
+        alt: 'IntelKit Terms of Service',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Terms of Service — IntelKit',
+    description: 'Free and transparent access, acceptable use, AI disclaimers, and font/icon licensing for IntelKit.',
+    images: ['https://intelkit.awakenarpit.xyz/og-image.png'],
+  },
 };
 
 export default function TermsOfServicePage() {

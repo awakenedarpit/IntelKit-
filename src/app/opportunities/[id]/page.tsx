@@ -13,6 +13,7 @@ import {
   Tag
 } from 'lucide-react';
 import { getAdminSupabase } from '@/lib/supabase';
+import { enrichOpportunitiesWithContributors } from '@/lib/opportunity-lookup';
 import { formatDeadlineDisplay, getContributorLabel, toExternalUrl } from '@/lib/safe-fetch';
 import { AIFitReportView } from '@/components/ai-fit-report';
 import type { Opportunity } from '@/lib/types';
@@ -33,20 +34,10 @@ export default async function OpportunityDetail({
   }
   if (!o) notFound();
 
-  let submittedByName = o.submitted_by_name || null;
-  if (!submittedByName && o.submitted_by && db && /^[0-9a-f-]{36}$/i.test(o.submitted_by)) {
-    const { data: profileData } = await db
-      .from('profiles')
-      .select('full_name')
-      .eq('id', o.submitted_by)
-      .maybeSingle();
-    if (profileData?.full_name) {
-      submittedByName = profileData.full_name;
-    }
-  }
-
-  const externalUrl = toExternalUrl(o.url);
-  const contributorLabel = getContributorLabel(submittedByName, o.submitted_by, o.is_community);
+  const [enrichedOpp] = await enrichOpportunitiesWithContributors(db, [o]);
+  const opp = enrichedOpp || o;
+  const externalUrl = toExternalUrl(opp.url);
+  const contributorLabel = getContributorLabel(opp.submitted_by_name, opp.submitted_by, opp.is_community);
 
   return (
     <div className="opportunity-detail-container">

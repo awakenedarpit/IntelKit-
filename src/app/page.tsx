@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import {
   ArrowRight,
@@ -14,11 +15,41 @@ import {
   WandSparkles,
 } from 'lucide-react';
 import { getAdminSupabase } from '@/lib/supabase';
+import { enrichOpportunitiesWithContributors } from '@/lib/opportunity-lookup';
 import { createClient } from '@/lib/supabase/server';
 import type { Opportunity } from '@/lib/types';
 import { OpportunityCard } from '@/components/opportunity-card';
 
 export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = {
+  title: 'IntelKit – Discover Opportunities with AI',
+  description: 'Discover opportunities, analyze your resume with AI, track applications, and never miss a deadline.',
+  alternates: {
+    canonical: 'https://intelkit.awakenarpit.xyz',
+  },
+  openGraph: {
+    type: 'website',
+    siteName: 'IntelKit',
+    title: 'IntelKit – Discover Opportunities with AI',
+    description: 'AI-powered opportunity discovery and career intelligence.',
+    url: 'https://intelkit.awakenarpit.xyz',
+    images: [
+      {
+        url: 'https://intelkit.awakenarpit.xyz/og-image.png',
+        width: 1200,
+        height: 630,
+        alt: 'IntelKit — AI-powered opportunity discovery and career intelligence platform',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'IntelKit – Discover Opportunities with AI',
+    description: 'AI-powered opportunity discovery and career intelligence.',
+    images: ['https://intelkit.awakenarpit.xyz/og-image.png'],
+  },
+};
 
 const QUICK_NAV_ITEMS = [
   {
@@ -97,7 +128,7 @@ export default async function Home() {
           db.from('opportunities').select('*', { count: 'exact', head: true }),
         ]);
         if (Array.isArray(latestRes.data)) {
-          featured = latestRes.data as Opportunity[];
+          featured = await enrichOpportunitiesWithContributors(db, latestRes.data as Opportunity[]);
         }
         if (typeof countRes.count === 'number') {
           totalOpportunities = countRes.count;

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getAuthUserId } from '@/lib/auth-helper';
 import { getAdminSupabase } from '@/lib/supabase';
-import { resolveOpportunitiesMap } from '@/lib/opportunity-lookup';
+import { enrichOpportunitiesWithContributors, resolveOpportunitiesMap } from '@/lib/opportunity-lookup';
 import type { Opportunity } from '@/lib/types';
 
 const postSchema = z.object({
@@ -79,42 +79,20 @@ export async function GET(req: NextRequest) {
     };
   });
 
-  // Resolve contributor names for recent community opportunities if missing
-  const recentOppList = (recentOpps || []) as Opportunity[];
-  const missingNameUuids = Array.from(
-    new Set(
-      recentOppList
-        .filter((o) => o.is_community && !o.submitted_by_name && o.submitted_by && UUID_RE.test(o.submitted_by))
-        .map((o) => o.submitted_by as string),
-    ),
-  );
-  const profileNameMap = new Map<string, string>();
-  if (missingNameUuids.length > 0) {
-    const { data: profs } = await db
-      .from('profiles')
-      .select('id, full_name, display_name')
-      .in('id', missingNameUuids);
-    for (const p of profs || []) {
-      const name =
-        (typeof p.full_name === 'string' && p.full_name.trim()) ||
-        (typeof p.display_name === 'string' && p.display_name.trim()) ||
-        null;
-      if (name && typeof p.id === 'string') {
-        profileNameMap.set(p.id, name);
-      }
-    }
-  }
+  // Resolve contributor names for recent opportunities if missing
+  const recentOppList = await enrichOpportunitiesWithContributors(db, (recentOpps || []) as Opportunity[]);
 
   const newOppNotifications = recentOppList.map((opp) => {
     const contributorName =
       opp.submitted_by_name?.trim() ||
-      (opp.submitted_by ? profileNameMap.get(opp.submitted_by) : undefined) ||
       (opp.submitted_by && !UUID_RE.test(opp.submitted_by) ? opp.submitted_by.trim() : null);
 
     const attribution = opp.is_community
       ? contributorName
         ? `Pooled by ${contributorName}`
         : 'Community Pool'
+      : contributorName
+      ? `Pooled by ${contributorName}`
       : 'Added by IntelKit Admin';
 
     const timestamp = opp.created_at || new Date().toISOString();

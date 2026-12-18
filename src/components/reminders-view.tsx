@@ -6,7 +6,6 @@ import { dedupeByOpportunityId, dedupeOpportunities, normalizeDeadlineIso, safeR
 import {
   Bell,
   BellRing,
-  BellOff,
   Calendar,
   CalendarDays,
   Clock,
@@ -1397,14 +1396,15 @@ function ReminderCard({
           {urgency.badgeText}
         </span>
 
-        {/* Enable / Disable toggle button */}
+        {/* Mark Completed / Reopen toggle button */}
         <button
+          type="button"
           onClick={onToggle}
-          title={reminder.is_enabled ? 'Pause reminder' : 'Activate reminder'}
+          title={reminder.is_enabled ? 'Mark opportunity as completed' : 'Reopen reminder'}
           style={{
-            background: reminder.is_enabled ? '#EAF7F1' : '#F3F4F6',
-            color: reminder.is_enabled ? '#063D2E' : '#9CA3AF',
-            border: `1px solid ${reminder.is_enabled ? '#C8E8D8' : '#E5E7EB'}`,
+            background: reminder.is_enabled ? '#ECFDF5' : '#DCFCE7',
+            color: reminder.is_enabled ? '#047857' : '#166534',
+            border: `1px solid ${reminder.is_enabled ? '#A7F3D0' : '#86EFAC'}`,
             borderRadius: 8,
             padding: '7px 11px',
             display: 'flex',
@@ -1415,8 +1415,8 @@ function ReminderCard({
             cursor: 'pointer',
           }}
         >
-          {reminder.is_enabled ? <BellRing size={14} style={{ color: '#20BF7A' }} /> : <BellOff size={14} />}
-          <span>{reminder.is_enabled ? 'Active' : 'Paused'}</span>
+          {reminder.is_enabled ? <CheckCircle2 size={14} style={{ color: '#047857' }} /> : <CheckCircle2 size={14} style={{ color: '#166534' }} />}
+          <span>{reminder.is_enabled ? 'Mark Completed' : 'Completed'}</span>
         </button>
 
         {/* Open official link */}

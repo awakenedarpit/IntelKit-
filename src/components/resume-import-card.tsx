@@ -145,31 +145,49 @@ function asNullableString(val: unknown): string | null {
   return s.length > 0 ? s : null;
 }
 
+function hasNonEmptyValues(obj: unknown): boolean {
+  if (!obj || typeof obj !== 'object') return false;
+  return Object.values(obj as Record<string, unknown>).some(v => {
+    if (Array.isArray(v)) return v.length > 0;
+    if (typeof v === 'string') return v.trim().length > 0;
+    return v !== null && v !== undefined;
+  });
+}
+
 function normalizeExtractedResume(rawInput: unknown): ExtractedResumeData {
   const raw = (rawInput && typeof rawInput === 'object' ? rawInput : {}) as Record<string, unknown>;
   const rawPi = (
-    raw.personal_info && typeof raw.personal_info === 'object'
+    hasNonEmptyValues(raw.personal_info)
       ? raw.personal_info
-      : raw.personal && typeof raw.personal === 'object'
+      : hasNonEmptyValues(raw.personal)
         ? raw.personal
-        : {}
+        : raw.personal_info && typeof raw.personal_info === 'object'
+          ? raw.personal_info
+          : raw.personal && typeof raw.personal === 'object'
+            ? raw.personal
+            : {}
   ) as Record<string, unknown>;
   const rawAdditional = (raw.additional && typeof raw.additional === 'object'
     ? raw.additional
     : {}) as Record<string, unknown>;
 
-  const rawEdu = Array.isArray(raw.education_details)
-    ? raw.education_details
-    : Array.isArray(raw.education)
-      ? raw.education
-      : [];
+  const rawEdu =
+    Array.isArray(raw.education_details) && raw.education_details.length > 0
+      ? raw.education_details
+      : Array.isArray(raw.education)
+        ? raw.education
+        : [];
 
   const rawSkills = (
-    raw.skills_breakdown && typeof raw.skills_breakdown === 'object'
+    hasNonEmptyValues(raw.skills_breakdown)
       ? raw.skills_breakdown
-      : raw.skills && typeof raw.skills === 'object'
+      : hasNonEmptyValues(raw.skills)
         ? raw.skills
-        : {}
+        : raw.skills_breakdown && typeof raw.skills_breakdown === 'object'
+          ? raw.skills_breakdown
+          : raw.skills && typeof raw.skills === 'object'
+            ? raw.skills
+            : {}
   ) as Record<string, unknown>;
 
   const skills_breakdown: ResumeSkillsBreakdown = {
@@ -1139,10 +1157,38 @@ export default function ResumeImportCard({
                 )}
               </div>
             )}
-            {extractionMeta?.provider === 'heuristic-fallback' && (
-              <p style={{ marginTop: 8, fontSize: 11, color: '#92400E', background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: 8, padding: '8px 10px' }}>
-                AI extraction was unavailable and fell back to basic text parsing, so some details may be incomplete. You can review and add missing items below.
-              </p>
+            {(extractionMeta?.provider === 'heuristic-fallback' ||
+              (Object.values(editedExtracted.personal_info).filter(Boolean).length === 0 &&
+                editedExtracted.education_details.length === 0 &&
+                allSkills(editedExtracted.skills_breakdown).length === 0 &&
+                editedExtracted.projects.length === 0 &&
+                editedExtracted.experience.length === 0 &&
+                editedExtracted.certifications.length === 0 &&
+                editedExtracted.awards.length === 0 &&
+                editedExtracted.hackathons.length === 0 &&
+                editedExtracted.extracurriculars.length === 0)) && (
+              <div
+                role="alert"
+                style={{
+                  marginTop: 8,
+                  fontSize: 11,
+                  color: '#92400E',
+                  background: '#FFFBEB',
+                  border: '1px solid #FDE68A',
+                  borderRadius: 8,
+                  padding: '8px 10px',
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 8,
+                }}
+              >
+                <AlertCircle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+                <span>
+                  {extractionMeta?.provider === 'heuristic-fallback'
+                    ? 'AI extraction was unavailable and fell back to basic text parsing, so some details may be incomplete. You can review and add missing items below.'
+                    : 'No structured details could be extracted from this PDF (it may be scanned, image-only, or encrypted). Please try a text-based PDF or add your details manually below.'}
+                </span>
+              </div>
             )}
           </div>
 

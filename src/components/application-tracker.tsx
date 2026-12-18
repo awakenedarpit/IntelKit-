@@ -1208,24 +1208,45 @@ export default function ApplicationTracker() {
                                   {formatFriendlyDate(item.deadline)}
                                 </span>
 
-                                <select
-                                  value={item.application_status}
-                                  onChange={e => void updateStatus(item.id, e.target.value as TrackerStage)}
-                                  style={{
-                                    fontSize: 10,
-                                    border: '1px solid #D5E0D9',
-                                    borderRadius: 6,
-                                    padding: '2px 6px',
-                                    background: '#fff',
-                                    color: '#11221C',
-                                  }}
-                                >
-                                  {TRACKER_STAGES.map(s => (
-                                    <option key={s} value={s}>
-                                      Move: {s}
-                                    </option>
-                                  ))}
-                                </select>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                  {(item.application_status === 'Interested' || item.application_status === 'Preparing') && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void updateStatus(item.id, 'Applied')}
+                                      title="Mark as completed / applied"
+                                      style={{
+                                        fontSize: 10,
+                                        fontWeight: 600,
+                                        border: '1px solid #A7F3D0',
+                                        borderRadius: 6,
+                                        padding: '2px 7px',
+                                        background: '#ECFDF5',
+                                        color: '#047857',
+                                        cursor: 'pointer',
+                                      }}
+                                    >
+                                      Mark Completed
+                                    </button>
+                                  )}
+                                  <select
+                                    value={item.application_status}
+                                    onChange={e => void updateStatus(item.id, e.target.value as TrackerStage)}
+                                    style={{
+                                      fontSize: 10,
+                                      border: '1px solid #D5E0D9',
+                                      borderRadius: 6,
+                                      padding: '2px 6px',
+                                      background: '#fff',
+                                      color: '#11221C',
+                                    }}
+                                  >
+                                    {TRACKER_STAGES.map(s => (
+                                      <option key={s} value={s}>
+                                        Move: {s}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
                               </div>
                             </div>
                           );

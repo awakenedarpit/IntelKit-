@@ -13,6 +13,7 @@ type SavedRow = { id: string; opportunity_id: string; opportunity: Opportunity; 
 export default function SavedOpportunitiesView() {
   const [items, setItems] = useState<SavedRow[]>([]);
   const [trackedIds, setTrackedIds] = useState<Set<string>>(new Set());
+  const [completedIds, setCompletedIds] = useState<Set<string>>(new Set());
   const [reminderIds, setReminderIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState('');
@@ -35,7 +36,7 @@ export default function SavedOpportunitiesView() {
           .order('created_at', { ascending: false }),
         supabase
           .from('user_applications')
-          .select('opportunity_id')
+          .select('opportunity_id, application_status')
           .eq('user_id', user.id),
         supabase
           .from('opportunity_reminders')
@@ -48,7 +49,9 @@ export default function SavedOpportunitiesView() {
       setItems(dedupeByOpportunityId((savedRes.data || []) as SavedRow[]));
 
       if (appsRes.data) {
+        const completedStatuses = new Set(['applied', 'under review', 'shortlisted', 'interview round', 'selected', 'rejected', 'withdrawn', 'completed']);
         setTrackedIds(new Set(appsRes.data.map((r) => String(r.opportunity_id))));
+        setCompletedIds(new Set(appsRes.data.filter((r) => completedStatuses.has(String((r as { application_status?: string }).application_status || '').trim().toLowerCase())).map((r) => String(r.opportunity_id))));
       }
       if (remRes.data) {
         setReminderIds(new Set(remRes.data.map((r) => String(r.opportunity_id))));
@@ -151,8 +154,13 @@ export default function SavedOpportunitiesView() {
                   <OpportunityCardActions
                     opportunity={o}
                     tracked={trackedIds.has(o.id)}
+                    completed={completedIds.has(o.id)}
                     reminderSet={reminderIds.has(o.id)}
                     onTracked={(id) => setTrackedIds((prev) => new Set(prev).add(id))}
+                    onCompleted={(id) => {
+                      setTrackedIds((prev) => new Set(prev).add(id));
+                      setCompletedIds((prev) => new Set(prev).add(id));
+                    }}
                     onReminderSet={(id) => setReminderIds((prev) => new Set(prev).add(id))}
                     onNotice={setMessage}
                   />

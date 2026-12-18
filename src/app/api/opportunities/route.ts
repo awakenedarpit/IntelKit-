@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserId } from '@/lib/auth-helper';
 import { getAdminSupabase } from '@/lib/supabase';
+import { enrichOpportunitiesWithContributors } from '@/lib/opportunity-lookup';
+import type { Opportunity } from '@/lib/types';
 
 export async function GET(req: NextRequest) {
   const userId = await getAuthUserId(req);
@@ -16,7 +18,8 @@ export async function GET(req: NextRequest) {
       .order('created_at', { ascending: false })
       .limit(200);
     if (!error && data) {
-      return NextResponse.json({ items: data, source: 'supabase' });
+      const items = await enrichOpportunitiesWithContributors(db, data as Opportunity[]);
+      return NextResponse.json({ items, source: 'supabase' });
     }
   }
   return NextResponse.json({ items: [], source: 'supabase' });

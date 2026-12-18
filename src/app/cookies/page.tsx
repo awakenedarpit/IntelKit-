@@ -6,6 +6,30 @@ import { CookieManageButton } from '@/components/cookie-consent-banner';
 export const metadata: Metadata = {
   title: 'Cookie Policy — IntelKit',
   description: 'Details on essential Supabase authentication cookies, optional browser storage, and how to manage or withdraw your consent.',
+  alternates: {
+    canonical: 'https://intelkit.awakenarpit.xyz/cookies',
+  },
+  openGraph: {
+    type: 'website',
+    siteName: 'IntelKit',
+    title: 'Cookie Policy — IntelKit',
+    description: 'Details on essential Supabase authentication cookies and how to manage your consent preferences.',
+    url: 'https://intelkit.awakenarpit.xyz/cookies',
+    images: [
+      {
+        url: 'https://intelkit.awakenarpit.xyz/og-image.png',
+        width: 1200,
+        height: 630,
+        alt: 'IntelKit Cookie Policy',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Cookie Policy — IntelKit',
+    description: 'Details on essential Supabase authentication cookies and how to manage your consent preferences.',
+    images: ['https://intelkit.awakenarpit.xyz/og-image.png'],
+  },
 };
 
 export default function CookiePolicyPage() {
