@@ -268,6 +268,11 @@ export function AccountSettingsControls() {
           : 'Thank you! Your feedback has been saved.',
       );
     } catch (err) {
+      const subject = encodeURIComponent(
+        `[IntelKit Feedback] ${feedbackCategory}${feedbackRating ? ` (${feedbackRating}/5)` : ''}`,
+      );
+      const bodyText = encodeURIComponent(trimmed);
+      setFeedbackMailtoHref(`mailto:raj2010arpit@gmail.com?subject=${subject}&body=${bodyText}`);
       setFeedbackError(err instanceof Error ? err.message : 'Failed to submit feedback.');
     } finally {
       setSendingFeedback(false);
@@ -632,8 +637,16 @@ export function AccountSettingsControls() {
         </div>
 
         {feedbackError && (
-          <div role="alert" style={{ padding: '10px 12px', borderRadius: '9px', background: '#FEF2F2', border: '1px solid #FECACA', color: '#991B1B', fontSize: '13px' }}>
-            {feedbackError}
+          <div role="alert" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px', padding: '10px 12px', borderRadius: '9px', background: '#FEF2F2', border: '1px solid #FECACA', color: '#991B1B', fontSize: '13px' }}>
+            <span>{feedbackError}</span>
+            {feedbackMailtoHref && (
+              <a
+                href={feedbackMailtoHref}
+                style={{ color: '#991B1B', fontWeight: 700, textDecoration: 'underline' }}
+              >
+                Send via email to raj2010arpit@gmail.com
+              </a>
+            )}
           </div>
         )}
         {feedbackSuccess && (

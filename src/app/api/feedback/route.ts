@@ -196,13 +196,18 @@ export async function POST(req: NextRequest) {
   }
 
   if (!savedRow && !emailForwarded) {
+    const isTableMissing = Boolean(
+      dbErrorMessage && /could not find the table|pgrst205|42p01|does not exist/i.test(dbErrorMessage),
+    );
     return NextResponse.json(
       {
         success: false,
         data: null,
         error: {
-          code: 'DB_ERROR',
-          message: dbErrorMessage || 'Could not save or forward feedback.',
+          code: isTableMissing ? 'FEEDBACK_TABLE_MISSING' : 'DB_ERROR',
+          message: isTableMissing
+            ? 'The product_feedback table has not been created in Supabase yet. Run supabase/migrations/20261218_product_feedback.sql in your Supabase SQL Editor (or set RESEND_API_KEY).'
+            : dbErrorMessage || 'Could not save or forward feedback.',
         },
       },
       { status: 500 },
