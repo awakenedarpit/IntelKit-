@@ -264,7 +264,7 @@ export function AccountSettingsControls() {
       setFeedbackCategory('General Feedback');
       setFeedbackSuccess(
         forwarded
-          ? 'Thank you! Your feedback has been saved and forwarded to our team.'
+          ? 'Thank you! Your feedback has been automatically sent to raj2010arpit@gmail.com.'
           : 'Thank you! Your feedback has been saved.',
       );
     } catch (err) {

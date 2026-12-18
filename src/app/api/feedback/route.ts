@@ -140,10 +140,15 @@ export async function POST(req: NextRequest) {
   }
 
   let emailForwarded = false;
-  const resendApiKey = process.env.RESEND_API_KEY;
+  let emailError: string | null = null;
+  const resendApiKey = process.env.RESEND_API_KEY?.trim();
   if (resendApiKey) {
-    const toEmail = process.env.FEEDBACK_TO_EMAIL || 'raj2010arpit@gmail.com';
-    const fromEmail = process.env.RESEND_FROM_EMAIL || 'IntelKit Feedback <onboarding@resend.dev>';
+    const toEmail = process.env.FEEDBACK_TO_EMAIL?.trim() || 'raj2010arpit@gmail.com';
+    const configuredFrom =
+      process.env.RESEND_FROM_EMAIL?.trim() ||
+      process.env.FEEDBACK_FROM_EMAIL?.trim() ||
+      'IntelKit Feedback <onboarding@resend.dev>';
+    const fallbackFrom = 'IntelKit Feedback <onboarding@resend.dev>';
     const subject = `[IntelKit Feedback] ${category}${rating ? ` (${rating}/5)` : ''}`;
     const ratingLine = rating ? `${rating}/5` : 'Not provided';
     const senderLine = senderEmail ? `${senderEmail} (${userId})` : userId;
@@ -168,15 +173,15 @@ export async function POST(req: NextRequest) {
       </div>
     `.trim();
 
-    try {
-      const resendRes = await fetch('https://api.resend.com/emails', {
+    const sendViaResend = async (fromAddress: string) =>
+      fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${resendApiKey}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          from: fromEmail,
+          from: fromAddress,
           to: [toEmail],
           ...(senderEmail ? { reply_to: senderEmail } : {}),
           subject,
@@ -185,12 +190,23 @@ export async function POST(req: NextRequest) {
         }),
       });
 
+    try {
+      let resendRes = await sendViaResend(configuredFrom);
+      if (!resendRes.ok && configuredFrom !== fallbackFrom) {
+        resendRes = await sendViaResend(fallbackFrom);
+      }
+
       if (resendRes.ok) {
         emailForwarded = true;
       } else {
-        console.error(`[feedback] Resend forwarding returned HTTP ${resendRes.status}`);
+        const errPayload = await resendRes.json().catch(() => null);
+        emailError =
+          (errPayload && typeof errPayload.message === 'string' && errPayload.message) ||
+          `Resend returned HTTP ${resendRes.status}`;
+        console.error(`[feedback] Resend forwarding failed (${resendRes.status}): ${emailError}`);
       }
-    } catch {
+    } catch (err) {
+      emailError = err instanceof Error ? err.message : 'Resend request failed';
       console.error('[feedback] Resend forwarding request failed');
     }
   }
@@ -206,8 +222,9 @@ export async function POST(req: NextRequest) {
         error: {
           code: isTableMissing ? 'FEEDBACK_TABLE_MISSING' : 'DB_ERROR',
           message: isTableMissing
-            ? 'The product_feedback table has not been created in Supabase yet. Run supabase/migrations/20261218_product_feedback.sql in your Supabase SQL Editor (or set RESEND_API_KEY).'
-            : dbErrorMessage || 'Could not save or forward feedback.',
+            ? 'The product_feedback table has not been created in Supabase yet and automated email forwarding failed' +
+              (emailError ? ` (${emailError}).` : '.')
+            : dbErrorMessage || emailError || 'Could not save or forward feedback.',
         },
       },
       { status: 500 },
@@ -223,6 +240,7 @@ export async function POST(req: NextRequest) {
         rating: savedRow?.rating ?? rating ?? null,
         created_at: savedRow?.created_at ?? new Date().toISOString(),
         emailForwarded,
+        emailError,
       },
       error: null,
     },
