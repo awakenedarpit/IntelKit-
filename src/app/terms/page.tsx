@@ -90,7 +90,7 @@ export default function TermsOfServicePage() {
               <strong>ISC License</strong>.
             </li>
             <li>
-              <strong>IntelKit Brand Assets:</strong> Original SVG marks (<code>intelkit-icon.svg</code>, <code>opportunitykit-icon.svg</code>) are copyright © 2026 IntelKit Signal Desk.
+              <strong>IntelKit Brand Assets:</strong> Original SVG marks (<code>intelkit-icon.svg</code>, <code>intelkit-logo.svg</code>) are copyright © 2026 IntelKit.
             </li>
           </ul>
         </section>

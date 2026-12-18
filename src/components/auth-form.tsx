@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, ArrowRight, CheckCircle2, Eye, EyeOff, LockKeyhole, Mail, Sparkles, UserRound } from 'lucide-react';
+import { safeReadJson } from '@/lib/safe-fetch';
 import { createClient } from '@/lib/supabase/client';
 
 type AuthMode = 'login' | 'signup';
@@ -56,29 +57,27 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
     try {
       const supabase = createClient();
       if (isSignup) {
-        const trimmedName = name.trim();
-        const metadata: Record<string, string> = {
-          age_consent_at: new Date().toISOString(),
-        };
-        if (trimmedName) {
-          metadata.full_name = trimmedName;
-        }
-
-        const { data, error: authError } = await supabase.auth.signUp({
-          email: email.trim(),
-          password,
-          options: {
-            data: metadata,
-            emailRedirectTo: `${window.location.origin}/auth/callback?next=/`,
-          },
+        const res = await fetch('/api/auth/signup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: email.trim(),
+            password,
+            fullName: name.trim() || undefined,
+            ageConsent,
+            redirectOrigin: window.location.origin,
+          }),
         });
-        if (authError) throw authError;
-        if (data.session) {
+        const payload = await safeReadJson<{ success?: boolean; requiresVerification?: boolean; message?: string; error?: string }>(res);
+        if (!res.ok || !payload?.success) {
+          throw new Error(payload?.error || `Could not create account (HTTP ${res.status}).`);
+        }
+        if (!payload.requiresVerification) {
           router.replace('/');
           router.refresh();
           return;
         }
-        setNotice('Account created. Check your inbox for the verification link, then come back to sign in.');
+        setNotice(payload.message || 'Account created. Check your inbox for the verification link, then come back to sign in.');
       } else {
         const { error: authError } = await supabase.auth.signInWithPassword({
           email: email.trim(),
