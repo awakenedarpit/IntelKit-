@@ -70,21 +70,44 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
   const [userName, setUserName] = useState('IntelKit user');
+  const [userEmail, setUserEmail] = useState('');
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [sidebarAccountOpen, setSidebarAccountOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
+  const sidebarAccountRef = useRef<HTMLDivElement>(null);
 
   // Notifications state
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const notifRef = useRef<HTMLDivElement>(null);
 
-  // Close notifications on outside click
+  // Close dropdowns on outside click or Escape
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (notifRef.current && !notifRef.current.contains(event.target as Node)) {
         setNotifOpen(false);
       }
+      if (accountMenuRef.current && !accountMenuRef.current.contains(event.target as Node)) {
+        setAccountMenuOpen(false);
+      }
+      if (sidebarAccountRef.current && !sidebarAccountRef.current.contains(event.target as Node)) {
+        setSidebarAccountOpen(false);
+      }
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setNotifOpen(false);
+        setAccountMenuOpen(false);
+        setSidebarAccountOpen(false);
+      }
     }
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, []);
 
   // Fetch notifications
@@ -143,11 +166,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const supabase = createClient();
     let mounted = true;
     void supabase.auth.getUser().then(({ data }) => {
-      if (mounted && data.user) setUserName(displayName(data.user));
+      if (mounted && data.user) {
+        setIsAuthenticated(true);
+        setUserName(displayName(data.user));
+        setUserEmail(data.user.email || '');
+      } else if (mounted) {
+        setIsAuthenticated(false);
+      }
     });
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (mounted && session?.user) setUserName(displayName(session.user));
-      else if (mounted) setUserName('IntelKit user');
+      if (mounted && session?.user) {
+        setIsAuthenticated(true);
+        setUserName(displayName(session.user));
+        setUserEmail(session.user.email || '');
+      } else if (mounted) {
+        setIsAuthenticated(false);
+        setUserName('IntelKit user');
+        setUserEmail('');
+      }
     });
     return () => {
       mounted = false;
@@ -156,6 +192,138 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   if (path === '/login' || path === '/signup' || path === '/reset-password') return <>{children}</>;
+
+  const isPublicRoute = path === '/' || path === '/privacy' || path === '/terms' || path === '/cookies';
+  if (isPublicRoute && !isAuthenticated) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#FBFBFA', color: '#0F172A' }}>
+        <a href="#main-content" className="ik-skip-link" style={{ position: 'absolute', left: '-9999px' }}>
+          Skip to main content
+        </a>
+        <header
+          style={{
+            position: 'sticky',
+            top: 0,
+            zIndex: 30,
+            background: 'rgba(255, 255, 255, 0.92)',
+            backdropFilter: 'blur(12px)',
+            borderBottom: '1px solid #E2E8F0',
+          }}
+        >
+          <div
+            style={{
+              maxWidth: 1180,
+              margin: '0 auto',
+              padding: '14px 24px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 16,
+              flexWrap: 'wrap',
+            }}
+          >
+            <Link href="/" style={{ display: 'flex', alignItems: 'center', gap: 10, textDecoration: 'none', color: '#0F172A' }}>
+              <span className="brand-mark" style={{ width: 38, height: 38 }}>
+                <Image src="/brand/intelkit-icon.svg" alt="IntelKit logo" width={38} height={38} priority />
+              </span>
+              <span>
+                <strong style={{ fontFamily: "var(--font-display), 'Plus Jakarta Sans', sans-serif", fontSize: 18, fontWeight: 800 }}>
+                  Intel<span style={{ color: '#0F6593' }}>Kit</span>
+                </strong>
+                <span style={{ display: 'block', fontSize: 10, fontWeight: 700, letterSpacing: '0.06em', color: '#475569' }}>
+                  DISCOVER • PREPARE • GROW
+                </span>
+              </span>
+            </Link>
+
+            <nav aria-label="Public navigation" style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap' }}>
+              <Link href="/" style={{ fontSize: 13, fontWeight: 600, color: path === '/' ? '#0F6593' : '#475569' }}>
+                Home
+              </Link>
+              <Link href="/privacy" style={{ fontSize: 13, fontWeight: 600, color: path === '/privacy' ? '#0F6593' : '#475569' }}>
+                Privacy Policy
+              </Link>
+              <Link href="/terms" style={{ fontSize: 13, fontWeight: 600, color: path === '/terms' ? '#0F6593' : '#475569' }}>
+                Terms of Service
+              </Link>
+              <Link href="/login" className="button button-secondary" style={{ padding: '8px 14px', fontSize: 13 }}>
+                Sign in
+              </Link>
+              <Link href="/signup" className="button button-primary" style={{ padding: '8px 14px', fontSize: 13 }}>
+                Get started
+              </Link>
+            </nav>
+          </div>
+        </header>
+
+        <main id="main-content" tabIndex={-1} style={{ flex: 1, maxWidth: 1180, width: '100%', margin: '0 auto', padding: '32px 24px 40px' }}>
+          {children}
+        </main>
+
+        <footer style={{ borderTop: '1px solid #E2E8F0', background: '#FFFFFF', padding: '24px' }}>
+          <div
+            style={{
+              maxWidth: 1180,
+              margin: '0 auto',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+              fontSize: 12,
+              color: '#475569',
+            }}
+          >
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px 18px' }}>
+              <span style={{ fontWeight: 700, color: '#0F172A' }}>
+                © 2026 IntelKit · Discover • Prepare • Grow
+              </span>
+              <nav aria-label="Footer legal links" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 18px' }}>
+                <Link href="/" style={{ color: '#0F6593', fontWeight: 600, textDecoration: 'underline' }}>
+                  Home
+                </Link>
+                <Link href="/privacy" style={{ color: '#0F6593', fontWeight: 600, textDecoration: 'underline' }}>
+                  Privacy Policy
+                </Link>
+                <Link href="/terms" style={{ color: '#0F6593', fontWeight: 600, textDecoration: 'underline' }}>
+                  Terms of Service
+                </Link>
+                <Link href="/cookies" style={{ color: '#0F6593', fontWeight: 600, textDecoration: 'underline' }}>
+                  Cookie Policy
+                </Link>
+                <button
+                  type="button"
+                  onClick={openCookieSettings}
+                  style={{
+                    background: 'none',
+                    border: '1px solid #CBD5E1',
+                    borderRadius: 6,
+                    padding: '4px 10px',
+                    color: '#0F6593',
+                    fontWeight: 600,
+                    fontSize: 11,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Cookie Settings
+                </button>
+              </nav>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '6px 18px', fontSize: 11, borderTop: '1px solid #F1F5F9', paddingTop: 10 }}>
+              <span>
+                <strong>Contact:</strong>{' '}
+                <a href="mailto:raj2010arpit@gmail.com" style={{ color: '#0F6593', textDecoration: 'underline' }}>
+                  raj2010arpit@gmail.com
+                </a>{' '}
+                · Production URL: https://intelkit.awakenarpit.xyz
+              </span>
+              <span>
+                <strong>Font &amp; Icon Licenses:</strong> Google Fonts (SIL OFL 1.1) · Lucide Icons (ISC License)
+              </span>
+            </div>
+          </div>
+        </footer>
+      </div>
+    );
+  }
 
   async function signOut() {
     const supabase = createClient();
@@ -316,13 +484,102 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </Link>
         </nav>
 
-        <div className="sidebar-bottom">
-          <div className="user-mini">
-            <div className="avatar">{initials(userName)}</div>
-            <div>
-              <b>{userName}</b>
-              <small>IntelKit Signal Workspace</small>
+        <div className="sidebar-bottom" ref={sidebarAccountRef} style={{ position: 'relative' }}>
+          {sidebarAccountOpen && (
+            <div
+              role="menu"
+              aria-label="Account menu"
+              style={{
+                position: 'absolute',
+                bottom: 'calc(100% + 8px)',
+                left: 0,
+                right: 0,
+                background: '#FFFFFF',
+                border: '1px solid #E2E8F0',
+                borderRadius: 14,
+                boxShadow: '0 16px 32px rgba(15, 23, 42, 0.12)',
+                padding: 8,
+                zIndex: 60,
+              }}
+            >
+              <div style={{ padding: '8px 10px 10px', borderBottom: '1px solid #F1F5F9', marginBottom: 6 }}>
+                <div style={{ fontWeight: 700, fontSize: 13, color: '#0F172A' }}>{userName}</div>
+                {userEmail && (
+                  <div style={{ fontSize: 11, color: '#475569', marginTop: 2, wordBreak: 'break-all' }}>{userEmail}</div>
+                )}
+              </div>
+              <Link
+                href="/profile"
+                role="menuitem"
+                onClick={() => {
+                  setSidebarAccountOpen(false);
+                  setOpen(false);
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: '#0F172A',
+                }}
+              >
+                <UserRound size={15} aria-hidden="true" />
+                My Profile
+              </Link>
+              <Link
+                href="/settings"
+                role="menuitem"
+                onClick={() => {
+                  setSidebarAccountOpen(false);
+                  setOpen(false);
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: '#0F172A',
+                }}
+              >
+                <Settings size={15} aria-hidden="true" />
+                Settings
+              </Link>
             </div>
+          )}
+
+          <div className="user-mini">
+            <button
+              type="button"
+              onClick={() => setSidebarAccountOpen(v => !v)}
+              aria-haspopup="menu"
+              aria-expanded={sidebarAccountOpen}
+              aria-label="Open account menu"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                textAlign: 'left',
+                flex: 1,
+                minWidth: 0,
+              }}
+            >
+              <span className="avatar">{initials(userName)}</span>
+              <span style={{ minWidth: 0 }}>
+                <b style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{userName}</b>
+                <small style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {userEmail || 'IntelKit Signal Workspace'}
+                </small>
+              </span>
+            </button>
             <button className="auth-signout" onClick={signOut} aria-label="Sign out" title="Sign out">
               <LogOut size={15} />
             </button>
@@ -557,7 +814,107 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               )}
             </div>
 
-            <div className="avatar avatar-small">{initials(userName)}</div>
+            <div style={{ position: 'relative' }} ref={accountMenuRef}>
+              <button
+                type="button"
+                className="avatar avatar-small"
+                onClick={() => {
+                  setAccountMenuOpen(v => !v);
+                  setNotifOpen(false);
+                }}
+                aria-haspopup="menu"
+                aria-expanded={accountMenuOpen}
+                aria-label="Open account menu"
+                title={userEmail ? `${userName} (${userEmail})` : userName}
+                style={{ border: '1px solid #CBD5E1', cursor: 'pointer' }}
+              >
+                {initials(userName)}
+              </button>
+
+              {accountMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Account menu"
+                  style={{
+                    position: 'absolute',
+                    top: 'calc(100% + 10px)',
+                    right: 0,
+                    width: 240,
+                    background: '#FFFFFF',
+                    borderRadius: 14,
+                    border: '1px solid #E2E8F0',
+                    boxShadow: '0 16px 36px rgba(15, 23, 42, 0.12)',
+                    padding: 8,
+                    zIndex: 100,
+                  }}
+                >
+                  <div style={{ padding: '8px 10px 10px', borderBottom: '1px solid #F1F5F9', marginBottom: 6 }}>
+                    <div style={{ fontWeight: 700, fontSize: 13, color: '#0F172A' }}>{userName}</div>
+                    {userEmail && (
+                      <div style={{ fontSize: 11, color: '#475569', marginTop: 2, wordBreak: 'break-all' }}>{userEmail}</div>
+                    )}
+                  </div>
+                  <Link
+                    href="/profile"
+                    role="menuitem"
+                    onClick={() => setAccountMenuOpen(false)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: '9px 10px',
+                      borderRadius: 8,
+                      fontSize: 12,
+                      fontWeight: 600,
+                      color: '#0F172A',
+                    }}
+                  >
+                    <UserRound size={15} aria-hidden="true" />
+                    My Profile
+                  </Link>
+                  <Link
+                    href="/settings"
+                    role="menuitem"
+                    onClick={() => setAccountMenuOpen(false)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: '9px 10px',
+                      borderRadius: 8,
+                      fontSize: 12,
+                      fontWeight: 600,
+                      color: '#0F172A',
+                    }}
+                  >
+                    <Settings size={15} aria-hidden="true" />
+                    Settings
+                  </Link>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={signOut}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      width: '100%',
+                      padding: '9px 10px',
+                      borderRadius: 8,
+                      border: 'none',
+                      background: 'none',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      color: '#BA1A1A',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <LogOut size={15} aria-hidden="true" />
+                    Sign out
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
@@ -585,7 +942,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               }}
             >
               <span style={{ fontWeight: 700, color: '#11221C' }}>
-                © 2026 IntelKit / OpportunityKit Signal Desk · Find • Extract • Stay Informed
+                © 2026 IntelKit · Discover • Prepare • Grow
               </span>
               <nav aria-label="Legal and privacy links" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 16px' }}>
                 <Link href="/privacy" className="ik-footer-link" style={{ color: '#063D2E', fontWeight: 700, textDecoration: 'underline' }}>
@@ -631,11 +988,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               }}
             >
               <span>
-                <strong>Business Details:</strong> IntelKit / OpportunityKit Signal Desk · Operator: IntelKit · Contact:{' '}
-                <a href="mailto:support@intelkit.app" className="ik-footer-link" style={{ color: '#063D2E', textDecoration: 'underline' }}>
-                  support@intelkit.app
+                <strong>Business Details:</strong> IntelKit · Contact:{' '}
+                <a href="mailto:raj2010arpit@gmail.com" className="ik-footer-link" style={{ color: '#063D2E', textDecoration: 'underline' }}>
+                  raj2010arpit@gmail.com
                 </a>{' '}
-                · Jurisdiction: Global / Remote-First
+                · https://intelkit.awakenarpit.xyz
               </span>
               <span>
                 <strong>Font &amp; Icon Licenses:</strong> Google Fonts (SIL OFL 1.1) · Lucide Icons (ISC License)

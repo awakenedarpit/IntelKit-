@@ -4,7 +4,8 @@ import { ArrowLeft, FileText, AlertTriangle, Users, Scale } from 'lucide-react';
 
 export const metadata: Metadata = {
   title: 'Terms of Service — IntelKit',
-  description: 'Terms of Service for IntelKit / OpportunityKit, including free access, acceptable use, AI disclaimers, community pool terms, and font/icon licenses.',
+  description: 'Terms of Service for IntelKit (https://intelkit.awakenarpit.xyz), covering account responsibilities, permitted use, AI limitations, resume ownership, and contact info.',
+  alternates: { canonical: 'https://intelkit.awakenarpit.xyz/terms' },
 };
 
 export default function TermsOfServicePage() {
@@ -28,14 +29,14 @@ export default function TermsOfServicePage() {
         <section aria-labelledby="terms-free">
           <h2 id="terms-free" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 17, color: '#11221C', margin: '0 0 10px' }}>
             <FileText size={18} color="#063D2E" aria-hidden="true" />
-            1. Free &amp; Transparent Access
+            1. Acceptance of Terms &amp; Account Responsibilities
           </h2>
           <p style={{ margin: 0 }}>
-            IntelKit (OpportunityKit) is provided <strong>free of charge with no hidden fees</strong>, no surprise subscriptions, and no undisclosed charges. By creating an account or using the workspace, you agree to these Terms and our{' '}
-            <Link href="/privacy" style={{ color: '#063D2E', fontWeight: 700, textDecoration: 'underline' }}>
+            By accessing or using IntelKit (<code>https://intelkit.awakenarpit.xyz</code>), you agree to these Terms of Service and our{' '}
+            <Link href="/privacy" style={{ color: '#0F6593', fontWeight: 700, textDecoration: 'underline' }}>
               Privacy Policy
             </Link>
-            . You must meet the minimum age requirement (13+, or 16+ / with parental consent where required by local law).
+            . IntelKit is provided <strong>free of charge with no hidden fees</strong>. You must meet the minimum age requirement (13+, or 16+ / with parental consent where required by local law) and are responsible for keeping your account credentials secure and providing accurate information.
           </p>
         </section>
 
@@ -64,10 +65,13 @@ export default function TermsOfServicePage() {
         <section aria-labelledby="terms-community">
           <h2 id="terms-community" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 17, color: '#11221C', margin: '0 0 10px' }}>
             <Users size={18} color="#063D2E" aria-hidden="true" />
-            4. User-Contributed Community Pool
+            4. User Content, Resumes &amp; Community Pool
           </h2>
+          <p style={{ margin: '0 0 10px' }}>
+            <strong>Your Resumes &amp; Profile Ownership:</strong> You retain full ownership of any resume PDFs, profile details, projects, and notes you upload or enter into IntelKit. We process them solely to extract structured profile data and generate AI fit reports for your workspace.
+          </p>
           <p style={{ margin: 0 }}>
-            When you submit an opportunity to the Community Pool, you confirm that the listing is publicly shareable and does not violate third-party rights. You grant IntelKit a non-exclusive, worldwide, royalty-free license to display, categorize, and surface that listing to other IntelKit users. We reserve the right to remove submissions that are expired, inaccurate, or violate these Terms.
+            <strong>Community Pool &amp; External Links:</strong> When you submit an opportunity to the Community Pool, you confirm that the listing is publicly shareable and grant IntelKit a non-exclusive, royalty-free license to display that listing and your contributor name to other IntelKit users. IntelKit links to third-party opportunity websites and relies on third-party services (such as Supabase and AI providers); we are not responsible for external websites or their policies.
           </p>
         </section>
 
@@ -93,19 +97,21 @@ export default function TermsOfServicePage() {
 
         <section aria-labelledby="terms-operator">
           <h2 id="terms-operator" style={{ fontSize: 17, color: '#11221C', margin: '0 0 10px' }}>
-            6. Business &amp; Operator Details
+            6. Service Availability, Suspension, Changes &amp; Contact
           </h2>
-          <p style={{ margin: 0 }}>
-            <strong>Operator:</strong> IntelKit / OpportunityKit Signal Desk<br />
-            <strong>Contact Email:</strong>{' '}
-            <a href="mailto:support@intelkit.app" style={{ color: '#063D2E', fontWeight: 700, textDecoration: 'underline' }}>
-              support@intelkit.app
-            </a><br />
-            <strong>Service Availability:</strong> Provided &ldquo;as is&rdquo; without warranties of uninterrupted availability. You may stop using the service and delete your account at any time via{' '}
-            <Link href="/settings#data-deletion" style={{ color: '#063D2E', fontWeight: 700, textDecoration: 'underline' }}>
+          <p style={{ margin: '0 0 10px' }}>
+            <strong>Service Availability &amp; Termination:</strong> IntelKit is provided &ldquo;as is&rdquo; without warranties of uninterrupted availability. We may suspend or terminate accounts that violate these Terms or abuse platform resources. You may stop using the service and permanently delete your account at any time via{' '}
+            <Link href="/settings#data-deletion" style={{ color: '#0F6593', fontWeight: 700, textDecoration: 'underline' }}>
               Settings → Data Deletion
             </Link>
             .
+          </p>
+          <p style={{ margin: 0 }}>
+            <strong>Changes &amp; Contact:</strong> We may update these Terms from time to time by posting the revised version on this page. For questions, contact{' '}
+            <a href="mailto:raj2010arpit@gmail.com" style={{ color: '#0F6593', fontWeight: 700, textDecoration: 'underline' }}>
+              raj2010arpit@gmail.com
+            </a>{' '}
+            (<code>https://intelkit.awakenarpit.xyz</code>).
           </p>
         </section>
       </div>

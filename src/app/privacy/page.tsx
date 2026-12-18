@@ -4,7 +4,8 @@ import { ArrowLeft, Shield, Trash2, Mail, Database, Cpu } from 'lucide-react';
 
 export const metadata: Metadata = {
   title: 'Privacy Policy — IntelKit',
-  description: 'How IntelKit collects, processes, and protects your data, including third-party processors, AI processing, age requirements, and deletion rights.',
+  description: 'How IntelKit collects, processes, and protects your data, including Google OAuth authentication, email auth, resume uploads, AI processing, cookies, and deletion rights.',
+  alternates: { canonical: 'https://intelkit.awakenarpit.xyz/privacy' },
 };
 
 export default function PrivacyPolicyPage() {
@@ -34,9 +35,10 @@ export default function PrivacyPolicyPage() {
             IntelKit collects only the information necessary to provide authentication, profile-based opportunity matching, and application tracking:
           </p>
           <ul style={{ margin: 0, paddingLeft: 20, display: 'grid', gap: 6 }}>
-            <li><strong>Account &amp; Authentication Data:</strong> Email address, authentication credentials (managed by Supabase Auth), and an optional display name.</li>
-            <li><strong>Profile &amp; Resume Data (Optional):</strong> Skills, education, experience, target roles, portfolio/GitHub/LinkedIn URLs, and text extracted from PDF resumes you choose to upload.</li>
-            <li><strong>Workspace Activity:</strong> Saved opportunities, application tracker stages, smart deadline reminders, AI fit reports, and community opportunities you voluntarily submit.</li>
+            <li><strong>Email Authentication &amp; Registration:</strong> Email address, password hash / authentication credentials (managed by Supabase Auth), and an optional display name.</li>
+            <li><strong>Google OAuth Authentication:</strong> When you choose &ldquo;Continue with Google&rdquo;, we receive only basic identity profile information provided by Google via Supabase Auth (your email address, display name/avatar metadata, and Google account identifier). We do not request access to Gmail, Google Drive, Calendar, or other private Google Workspace data.</li>
+            <li><strong>Profile &amp; Resume Uploads (Optional):</strong> Headline, phone, location, LinkedIn/GitHub/Portfolio URLs, education, technical skills, projects, experience, certifications, and achievements. Uploaded PDF resumes are parsed in memory on our server to extract structured text for your review and are not retained as persistent PDF files in public storage.</li>
+            <li><strong>Workspace Activity &amp; Feedback:</strong> Saved opportunities, application tracker stages, smart deadline reminders, AI fit reports, community opportunities you voluntarily submit, and product feedback you send from Settings.</li>
           </ul>
         </section>
 
@@ -64,8 +66,9 @@ export default function PrivacyPolicyPage() {
             Based on an audit of our application dependencies, IntelKit uses only the following processors and contains <strong>no hidden telemetry, analytics, or ad-tech SDKs</strong>:
           </p>
           <ul style={{ margin: 0, paddingLeft: 20, display: 'grid', gap: 6 }}>
-            <li><strong>Supabase</strong> (<code>@supabase/supabase-js</code>, <code>@supabase/ssr</code>) — User authentication, PostgreSQL database storage, and session cookies.</li>
-            <li><strong>Google Gemini</strong> (<code>@google/generative-ai</code>), and optionally <strong>OpenRouter</strong> / <strong>Groq</strong> when configured — AI inference for resume extraction, opportunity parsing, and fit reports.</li>
+            <li><strong>Supabase</strong> (<code>@supabase/supabase-js</code>, <code>@supabase/ssr</code>) — User authentication (including Google OAuth and email/password), PostgreSQL database storage with Row Level Security, and essential HTTP-only/session cookies.</li>
+            <li><strong>Google Gemini</strong> (<code>@google/generative-ai</code>), and optionally <strong>Groq</strong> / <strong>OpenRouter</strong> when configured — AI inference for resume extraction, opportunity parsing, and fit reports.</li>
+            <li><strong>Resend</strong> (when configured) — Transactional authentication/reminder emails and forwarding user-submitted product feedback.</li>
             <li><strong>Firecrawl</strong> (when configured) — Extracts public webpage content from opportunity URLs you submit.</li>
             <li><strong>Telegram Bot API</strong> (when configured) — Optional opportunity ingestion and reminder notifications.</li>
             <li><strong>Google Fonts</strong> — Serves the <code>Plus Jakarta Sans</code> and <code>Inter</code> typefaces.</li>
@@ -126,14 +129,14 @@ export default function PrivacyPolicyPage() {
             7. Operator &amp; Business Contact Details
           </h2>
           <p style={{ margin: 0 }}>
-            <strong>Operator:</strong> IntelKit / OpportunityKit Signal Desk<br />
+            <strong>Product:</strong> IntelKit (https://intelkit.awakenarpit.xyz)<br />
             <strong>Privacy &amp; Data Requests:</strong>{' '}
-            <a href="mailto:privacy@intelkit.app" style={{ color: '#063D2E', fontWeight: 700, textDecoration: 'underline' }}>
-              privacy@intelkit.app
+            <a href="mailto:raj2010arpit@gmail.com" style={{ color: '#0F6593', fontWeight: 700, textDecoration: 'underline' }}>
+              raj2010arpit@gmail.com
             </a><br />
-            <strong>General Support:</strong>{' '}
-            <a href="mailto:support@intelkit.app" style={{ color: '#063D2E', fontWeight: 700, textDecoration: 'underline' }}>
-              support@intelkit.app
+            <strong>Support Email:</strong>{' '}
+            <a href="mailto:raj2010arpit@gmail.com" style={{ color: '#0F6593', fontWeight: 700, textDecoration: 'underline' }}>
+              raj2010arpit@gmail.com
             </a>
           </p>
         </section>

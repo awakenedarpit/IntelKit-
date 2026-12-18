@@ -26,6 +26,7 @@ export async function middleware(request: NextRequest) {
   const isAuthPage = path === '/login' || path === '/signup';
   const isPublicPage =
     isAuthPage ||
+    path === '/' ||
     path === '/reset-password' ||
     path === '/privacy' ||
     path === '/terms' ||

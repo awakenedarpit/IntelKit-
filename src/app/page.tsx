@@ -78,30 +78,31 @@ const QUICK_NAV_ITEMS = [
 ];
 
 export default async function Home() {
+  let isSignedIn = false;
   let featured: Opportunity[] = [];
   let totalOpportunities = 0;
   let savedCount: number | null = null;
   let trackedCount: number | null = null;
   let activeRemindersCount: number | null = null;
 
-  const db = getAdminSupabase();
-  if (db) {
-    const [latestRes, countRes] = await Promise.all([
-      db.from('opportunities').select('*').order('created_at', { ascending: false }).limit(3),
-      db.from('opportunities').select('*', { count: 'exact', head: true }),
-    ]);
-    if (Array.isArray(latestRes.data)) {
-      featured = latestRes.data as Opportunity[];
-    }
-    if (typeof countRes.count === 'number') {
-      totalOpportunities = countRes.count;
-    }
-  }
-
   try {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
+      isSignedIn = true;
+      const db = getAdminSupabase();
+      if (db) {
+        const [latestRes, countRes] = await Promise.all([
+          db.from('opportunities').select('*').order('created_at', { ascending: false }).limit(3),
+          db.from('opportunities').select('*', { count: 'exact', head: true }),
+        ]);
+        if (Array.isArray(latestRes.data)) {
+          featured = latestRes.data as Opportunity[];
+        }
+        if (typeof countRes.count === 'number') {
+          totalOpportunities = countRes.count;
+        }
+      }
       const [savedRes, trackedRes, remRes] = await Promise.all([
         supabase.from('saved_opportunities').select('*', { count: 'exact', head: true }).eq('user_id', user.id),
         supabase.from('user_applications').select('*', { count: 'exact', head: true }).eq('user_id', user.id),
@@ -112,7 +113,157 @@ export default async function Home() {
       activeRemindersCount = remRes.count ?? 0;
     }
   } catch {
-    // Keep public overview functional when SSR auth cookies are absent
+    // Render public homepage when SSR auth cookies are absent
+  }
+
+  if (!isSignedIn) {
+    return (
+      <div style={{ display: 'grid', gap: 32 }}>
+        <section
+          className="hero-banner"
+          style={{
+            minHeight: 'auto',
+            padding: '44px 36px',
+            borderRadius: 18,
+            display: 'grid',
+            gap: 18,
+          }}
+        >
+          <div className="hero-copy" style={{ maxWidth: 680 }}>
+            <span className="hero-kicker">
+              <WandSparkles size={14} aria-hidden="true" /> INTELKIT · DISCOVER • PREPARE • GROW
+            </span>
+            <h1 style={{ marginTop: 10 }}>
+              AI-Powered Opportunity Discovery
+              <br />
+              <span>&amp; Career Workspace.</span>
+            </h1>
+            <p style={{ maxWidth: 600 }}>
+              IntelKit helps students, developers, and builders discover hackathons, internships, fellowships, grants,
+              and competitions, extract structured profiles from PDF resumes, evaluate opportunity fit with AI, and track
+              every application deadline in one place.
+            </p>
+            <div className="hero-actions" style={{ marginTop: 22, display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+              <Link className="button button-light" href="/signup">
+                Get started free <ArrowRight size={16} aria-hidden="true" />
+              </Link>
+              <Link className="hero-text-link" href="/login">
+                Sign in with Google or Email <ArrowUpRight size={15} aria-hidden="true" />
+              </Link>
+            </div>
+          </div>
+        </section>
+
+        <section aria-labelledby="public-capabilities-heading" style={{ display: 'grid', gap: 16 }}>
+          <div>
+            <div className="eyebrow">WHAT INTELKIT DOES</div>
+            <h2 id="public-capabilities-heading" style={{ margin: '4px 0 6px', fontSize: 22 }}>
+              Built for focused opportunity discovery and preparation
+            </h2>
+            <p style={{ margin: 0, color: '#475569' }}>
+              Everything you need from discovery to submission, with transparent data practices and zero hidden fees.
+            </p>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+              gap: 16,
+            }}
+          >
+            <div className="panel" style={{ display: 'grid', gap: 8 }}>
+              <Compass size={20} color="#0F6593" aria-hidden="true" />
+              <h3 style={{ margin: 0, fontSize: 16 }}>Opportunity Discovery &amp; Smart Filter</h3>
+              <p style={{ margin: 0, color: '#475569', fontSize: 13, lineHeight: 1.6 }}>
+                Browse opportunities filtered by mode (Online, Offline, Hybrid), location, compensation (Paid or Free),
+                category, and deadline urgency (Overdue, Today, This Week, Upcoming).
+              </p>
+            </div>
+
+            <div className="panel" style={{ display: 'grid', gap: 8 }}>
+              <UserRound size={20} color="#0F6593" aria-hidden="true" />
+              <h3 style={{ margin: 0, fontSize: 16 }}>Resume PDF Profile Extraction</h3>
+              <p style={{ margin: 0, color: '#475569', fontSize: 13, lineHeight: 1.6 }}>
+                Upload a PDF resume to extract education, technical skills, projects, experience, and certifications,
+                review and resolve conflicts before saving, and edit every field manually anytime.
+              </p>
+            </div>
+
+            <div className="panel" style={{ display: 'grid', gap: 8 }}>
+              <BrainCircuit size={20} color="#0F6593" aria-hidden="true" />
+              <h3 style={{ margin: 0, fontSize: 16 }}>AI Opportunity Fit Reports</h3>
+              <p style={{ margin: 0, color: '#475569', fontSize: 13, lineHeight: 1.6 }}>
+                Generate AI-assisted match scores, matched skills, skill gaps, and actionable next steps comparing your
+                profile against opportunity requirements.
+              </p>
+            </div>
+
+            <div className="panel" style={{ display: 'grid', gap: 8 }}>
+              <BriefcaseBusiness size={20} color="#0F6593" aria-hidden="true" />
+              <h3 style={{ margin: 0, fontSize: 16 }}>Application Tracker &amp; Smart Reminders</h3>
+              <p style={{ margin: 0, color: '#475569', fontSize: 13, lineHeight: 1.6 }}>
+                Track saved opportunities and application stages, export your tracker to CSV, and stay ahead of
+                deadlines with automated reminder sorting and in-app notifications.
+              </p>
+            </div>
+
+            <div className="panel" style={{ display: 'grid', gap: 8 }}>
+              <Globe2 size={20} color="#0F6593" aria-hidden="true" />
+              <h3 style={{ margin: 0, fontSize: 16 }}>Community Opportunity Pool</h3>
+              <p style={{ margin: 0, color: '#475569', fontSize: 13, lineHeight: 1.6 }}>
+                Discover and contribute public opportunities with contributor attribution so students can share verified
+                hackathons, fellowships, and internships.
+              </p>
+            </div>
+
+            <div className="panel" style={{ display: 'grid', gap: 8 }}>
+              <Bell size={20} color="#0F6593" aria-hidden="true" />
+              <h3 style={{ margin: 0, fontSize: 16 }}>Privacy-First Account Controls</h3>
+              <p style={{ margin: 0, color: '#475569', fontSize: 13, lineHeight: 1.6 }}>
+                Sign in securely via Google OAuth or email/password, manage email reminder preferences, and permanently
+                delete your account and workspace data anytime.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section
+          className="panel"
+          aria-labelledby="public-trust-heading"
+          style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}
+        >
+          <div style={{ maxWidth: 660 }}>
+            <h2 id="public-trust-heading" style={{ margin: '0 0 6px', fontSize: 18 }}>
+              Transparent Policies &amp; Contact
+            </h2>
+            <p style={{ margin: 0, color: '#475569', fontSize: 13, lineHeight: 1.6 }}>
+              IntelKit is operated at <strong>https://intelkit.awakenarpit.xyz</strong>. Review our{' '}
+              <Link href="/privacy" style={{ color: '#0F6593', fontWeight: 700, textDecoration: 'underline' }}>
+                Privacy Policy
+              </Link>{' '}
+              and{' '}
+              <Link href="/terms" style={{ color: '#0F6593', fontWeight: 700, textDecoration: 'underline' }}>
+                Terms of Service
+              </Link>
+              , or contact us at{' '}
+              <a href="mailto:raj2010arpit@gmail.com" style={{ color: '#0F6593', fontWeight: 700, textDecoration: 'underline' }}>
+                raj2010arpit@gmail.com
+              </a>
+              .
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <Link href="/privacy" className="button button-secondary">
+              Privacy Policy
+            </Link>
+            <Link href="/terms" className="button button-secondary">
+              Terms of Service
+            </Link>
+          </div>
+        </section>
+      </div>
+    );
   }
 
   return (

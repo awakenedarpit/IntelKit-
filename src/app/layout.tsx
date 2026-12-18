@@ -1,26 +1,12 @@
 import type { Metadata, Viewport } from 'next';
-import { Plus_Jakarta_Sans, Inter } from 'next/font/google';
 import './globals.css';
 import { AppShell } from '@/components/app-shell';
 import { CookieConsentBanner } from '@/components/cookie-consent-banner';
 
-const plusJakartaSans = Plus_Jakarta_Sans({
-  subsets: ['latin'],
-  weight: ['500', '600', '700', '800'],
-  variable: '--font-display',
-  display: 'swap',
-});
-
-const inter = Inter({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-body',
-  display: 'swap',
-});
-
 export const metadata: Metadata = {
-  title: 'IntelKit — Find • Extract • Stay Informed',
-  description: 'Automated intelligence workspace to find, extract, and track high-signal opportunities across Telegram, YouTube, and the web.',
+  metadataBase: new URL('https://intelkit.awakenarpit.xyz'),
+  title: 'IntelKit — Discover • Prepare • Grow',
+  description: 'AI-powered opportunity discovery, resume profile extraction, fit reports, smart deadline reminders, and application tracking for students and builders.',
   applicationName: 'IntelKit',
   icons: { icon: '/icon.svg' },
   verification: {
@@ -34,7 +20,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${plusJakartaSans.variable} ${inter.variable}`}>
+    <html lang="en">
       <body>
         <AppShell>{children}</AppShell>
         <CookieConsentBanner />
