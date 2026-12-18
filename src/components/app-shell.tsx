@@ -110,13 +110,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Fetch notifications
+  // Fetch notifications (skip on auth pages to avoid extra round-trips during login)
   useEffect(() => {
+    if (path === '/login' || path === '/signup' || path === '/reset-password') return;
     let mounted = true;
     async function loadNotifications() {
       try {
         const supabase = createClient();
-        const { data: { user } } = await supabase.auth.getUser();
+        const { data: { session } } = await supabase.auth.getSession();
+        const user = session?.user ?? null;
 
         let loaded = false;
         if (user) {
@@ -160,16 +162,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [path]);
 
   useEffect(() => {
+    if (path === '/login' || path === '/signup' || path === '/reset-password') return;
     const supabase = createClient();
     let mounted = true;
-    void supabase.auth.getUser().then(({ data }) => {
-      if (mounted && data.user) {
+    void supabase.auth.getSession().then(({ data }) => {
+      const u = data.session?.user;
+      if (mounted && u) {
         setIsAuthenticated(true);
-        setUserName(displayName(data.user));
-        setUserEmail(data.user.email || '');
+        setUserName(displayName(u));
+        setUserEmail(u.email || '');
       } else if (mounted) {
         setIsAuthenticated(false);
       }
@@ -189,7 +193,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       mounted = false;
       subscription.unsubscribe();
     };
-  }, []);
+  }, [path]);
 
   if (path === '/login' || path === '/signup' || path === '/reset-password') return <>{children}</>;
 

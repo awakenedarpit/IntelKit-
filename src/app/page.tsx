@@ -122,23 +122,21 @@ export default async function Home() {
     if (user) {
       isSignedIn = true;
       const db = getAdminSupabase();
-      if (db) {
-        const [latestRes, countRes] = await Promise.all([
-          db.from('opportunities').select('*').order('created_at', { ascending: false }).limit(3),
-          db.from('opportunities').select('*', { count: 'exact', head: true }),
-        ]);
-        if (Array.isArray(latestRes.data)) {
-          featured = await enrichOpportunitiesWithContributors(db, latestRes.data as Opportunity[]);
-        }
-        if (typeof countRes.count === 'number') {
-          totalOpportunities = countRes.count;
-        }
-      }
-      const [savedRes, trackedRes, remRes] = await Promise.all([
+      const [latestRes, countRes, savedRes, trackedRes, remRes] = await Promise.all([
+        db ? db.from('opportunities').select('*').order('created_at', { ascending: false }).limit(3) : Promise.resolve({ data: null }),
+        db ? db.from('opportunities').select('*', { count: 'exact', head: true }) : Promise.resolve({ count: null }),
         supabase.from('saved_opportunities').select('*', { count: 'exact', head: true }).eq('user_id', user.id),
         supabase.from('user_applications').select('*', { count: 'exact', head: true }).eq('user_id', user.id),
         supabase.from('opportunity_reminders').select('*', { count: 'exact', head: true }).eq('user_id', user.id).eq('is_enabled', true),
       ]);
+      if (Array.isArray(latestRes.data)) {
+        featured = db
+          ? await enrichOpportunitiesWithContributors(db, latestRes.data as Opportunity[])
+          : (latestRes.data as Opportunity[]);
+      }
+      if (typeof countRes.count === 'number') {
+        totalOpportunities = countRes.count;
+      }
       savedCount = savedRes.count ?? 0;
       trackedCount = trackedRes.count ?? 0;
       activeRemindersCount = remRes.count ?? 0;

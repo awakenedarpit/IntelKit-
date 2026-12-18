@@ -74,7 +74,6 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
         }
         if (!payload.requiresVerification) {
           router.replace('/');
-          router.refresh();
           return;
         }
         setNotice(payload.message || 'Account created. Check your inbox for the verification link, then come back to sign in.');
@@ -85,7 +84,6 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
         });
         if (authError) throw authError;
         router.replace(safeNext);
-        router.refresh();
         return;
       }
     } catch (err) {
