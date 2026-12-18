@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getAuthUserId } from '@/lib/auth-helper';
 import { getAdminSupabase } from '@/lib/supabase';
-import { demoOpportunities } from '@/lib/demo-data';
+import { resolveOpportunitiesMap } from '@/lib/opportunity-lookup';
 import {
   evaluateOpportunityFit,
   getSavedFitReport,
@@ -68,11 +68,15 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    // Attach opportunity info if available
-    const reportsWithOpportunity = (data || []).map(r => {
-      const opp = demoOpportunities.find(d => d.id === r.opportunity_id);
-      return { ...r, opportunity: opp || null };
-    });
+    // Attach opportunity info from demoOpportunities and Supabase opportunities table
+    const oppMap = await resolveOpportunitiesMap(
+      db,
+      (data || []).map((r) => r.opportunity_id),
+    );
+    const reportsWithOpportunity = (data || []).map(r => ({
+      ...r,
+      opportunity: oppMap.get(r.opportunity_id) || null,
+    }));
 
     return NextResponse.json({ reports: reportsWithOpportunity });
   }
@@ -87,8 +91,8 @@ export async function GET(req: NextRequest) {
   }
 
   // Find opportunity metadata to return along with report
-  let opp: Opportunity | undefined = demoOpportunities.find(d => d.id === opportunityId);
-  if (!opp && db) {
+  let opp: Opportunity | undefined;
+  if (db) {
     const { data } = await db.from('opportunities').select('*').eq('id', opportunityId).maybeSingle();
     if (data) opp = data as Opportunity;
   }
@@ -125,8 +129,8 @@ export async function POST(req: NextRequest) {
     const db = getAdminSupabase();
 
     // 1. Fetch Opportunity
-    let opportunity: Opportunity | undefined = demoOpportunities.find(d => d.id === oppId);
-    if (!opportunity && db) {
+    let opportunity: Opportunity | undefined;
+    if (db) {
       const { data } = await db.from('opportunities').select('*').eq('id', oppId).maybeSingle();
       if (data) opportunity = data as Opportunity;
     }

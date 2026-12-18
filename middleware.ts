@@ -24,19 +24,28 @@ export async function middleware(request: NextRequest) {
   const { data: { user } } = await supabase.auth.getUser();
   const path = request.nextUrl.pathname;
   const isAuthPage = path === '/login' || path === '/signup';
-  const isAuthCallback = path.startsWith('/auth/callback');
+  const isPublicPage =
+    isAuthPage ||
+    path === '/reset-password' ||
+    path === '/privacy' ||
+    path === '/terms' ||
+    path === '/cookies';
+  const isAuthRoute = path.startsWith('/auth/');
   const isApi = path.startsWith('/api');
 
-  if (!user && !isAuthPage && !isAuthCallback && !isApi) {
+  if (!user && !isPublicPage && !isAuthRoute && !isApi) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = '/login';
-    loginUrl.searchParams.set('next', path);
+    loginUrl.searchParams.set('next', `${path}${request.nextUrl.search}`);
     return NextResponse.redirect(loginUrl);
   }
 
   if (user && isAuthPage) {
     const next = request.nextUrl.searchParams.get('next');
-    const target = next && next.startsWith('/') && !next.startsWith('//') ? next : '/';
+    const target =
+      next && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\')
+        ? next
+        : '/';
     return NextResponse.redirect(new URL(target, request.url));
   }
 

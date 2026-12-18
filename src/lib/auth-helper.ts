@@ -2,8 +2,8 @@ import { NextRequest } from 'next/server';
 import { createClient } from './supabase/server';
 
 /**
- * Extracts authenticated user ID from Supabase session cookies,
- * or allows an x-user-id header / query parameter for service/verifier calls.
+ * Extracts authenticated user ID from Supabase session cookies.
+ * In non-Vercel local dev/test environments, allows x-user-id / user_id override for verification scripts.
  */
 export async function getAuthUserId(req: NextRequest): Promise<string | null> {
   try {
@@ -14,9 +14,12 @@ export async function getAuthUserId(req: NextRequest): Promise<string | null> {
     // Session retrieval may fail if SSR cookies are absent
   }
 
-  const overrideId = req.headers.get('x-user-id') || req.nextUrl.searchParams.get('user_id');
-  if (overrideId && /^[0-9a-f-]{36}$/i.test(overrideId)) {
-    return overrideId;
+  // Never allow header/query user_id impersonation on Vercel deployments
+  if (process.env.VERCEL !== '1') {
+    const overrideId = req.headers.get('x-user-id') || req.nextUrl.searchParams.get('user_id');
+    if (overrideId && /^[0-9a-f-]{36}$/i.test(overrideId)) {
+      return overrideId;
+    }
   }
 
   return null;

@@ -1,6 +1,7 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { z } from 'zod';
 import { getAdminSupabase } from '../supabase';
+import { safeReadJson } from '../safe-fetch';
 import type {
   Opportunity,
   FitReport,
@@ -979,7 +980,7 @@ export async function evaluateOpportunityFit(params: {
         signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
       });
       if (res.ok) {
-        const data = await res.json();
+        const data = await safeReadJson<{ choices?: Array<{ message?: { content?: string } }> }>(res);
         const content = data?.choices?.[0]?.message?.content;
         if (content) rawJsonText = cleanJsonText(content);
       }
@@ -1010,7 +1011,7 @@ export async function evaluateOpportunityFit(params: {
         signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
       });
       if (res.ok) {
-        const data = await res.json();
+        const data = await safeReadJson<{ choices?: Array<{ message?: { content?: string } }> }>(res);
         const content = data?.choices?.[0]?.message?.content;
         if (content) rawJsonText = cleanJsonText(content);
       }

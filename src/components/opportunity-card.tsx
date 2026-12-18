@@ -1,30 +1,69 @@
 'use client';
 import Link from 'next/link';
-import { Bookmark, ArrowUpRight, MapPin, CalendarDays, Sparkles } from 'lucide-react';
+import { Bookmark, MapPin, CalendarDays, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Opportunity } from '@/lib/types';
+import { formatDeadlineDisplay, getContributorLabel } from '@/lib/safe-fetch';
 import { createClient } from '@/lib/supabase/client';
+import { OpportunityCardActions } from './opportunity-card-actions';
 
-export function OpportunityCard({ opportunity: o, initialSaved = false }: { opportunity: Opportunity; initialSaved?: boolean }) {
+export function OpportunityCard({
+  opportunity: o,
+  initialSaved = false,
+  initialTracked = false,
+  initialReminderSet = false,
+  onTracked,
+  onReminderSet,
+}: {
+  opportunity: Opportunity;
+  initialSaved?: boolean;
+  initialTracked?: boolean;
+  initialReminderSet?: boolean;
+  onTracked?: (opportunityId: string) => void;
+  onReminderSet?: (opportunityId: string) => void;
+}) {
   const [saved, setSaved] = useState(initialSaved);
+  const [tracked, setTracked] = useState(initialTracked);
+  const [reminderSet, setReminderSet] = useState(initialReminderSet);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
-  const deadline = o.deadline ? new Date(o.deadline + 'T00:00:00Z').toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Not specified';
+  const deadline = formatDeadlineDisplay(o.deadline, 'short', 'Not specified');
+  const contributorLabel = getContributorLabel(o.submitted_by_name, o.submitted_by, o.is_community);
+
+  useEffect(() => {
+    setTracked(initialTracked);
+  }, [initialTracked]);
+
+  useEffect(() => {
+    setReminderSet(initialReminderSet);
+  }, [initialReminderSet]);
 
   useEffect(() => {
     let active = true;
-    async function checkSaved() {
+    async function checkSavedAndTracked() {
       try {
         const supabase = createClient();
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return;
-        const { data } = await supabase.from('saved_opportunities').select('id').eq('user_id', user.id).eq('opportunity_id', o.id).maybeSingle();
-        if (active) setSaved(Boolean(data));
-      } catch { /* Keep the card usable if saved data is not configured yet. */ }
+        const [savedRes, appRes, remRes] = await Promise.all([
+          supabase.from('saved_opportunities').select('id').eq('user_id', user.id).eq('opportunity_id', o.id).maybeSingle(),
+          initialTracked
+            ? Promise.resolve({ data: { id: 'tracked' } })
+            : supabase.from('user_applications').select('id').eq('user_id', user.id).eq('opportunity_id', o.id).maybeSingle(),
+          initialReminderSet
+            ? Promise.resolve({ data: { id: 'rem' } })
+            : supabase.from('opportunity_reminders').select('id').eq('user_id', user.id).eq('opportunity_id', o.id).eq('is_enabled', true).limit(1).maybeSingle(),
+        ]);
+        if (active) {
+          setSaved(Boolean(savedRes.data));
+          if (appRes.data) setTracked(true);
+          if (remRes.data) setReminderSet(true);
+        }
+      } catch { /* Keep the card usable if saved/tracked/reminder data is not configured yet. */ }
     }
-    void checkSaved();
+    void checkSavedAndTracked();
     return () => { active = false; };
-  }, [o.id]);
+  }, [o.id, initialTracked, initialReminderSet]);
 
   async function toggleSaved() {
     if (busy) return;
@@ -53,6 +92,22 @@ export function OpportunityCard({ opportunity: o, initialSaved = false }: { oppo
     <p className="card-description">{o.description}</p><div className="tag-row"><span className="soft-tag">{o.category}</span><span className="soft-tag">{o.mode || 'Flexible'}</span>{o.featured && <span className="match-tag"><Sparkles size={12}/> Featured</span>}</div>
     <div className="card-meta"><span><MapPin size={14}/>{o.location || 'Location flexible'}</span><span><CalendarDays size={14}/>{deadline}</span></div>
     {notice && <p className="error-note" role="status">{notice}</p>}
-    <div className="card-footer"><span className="source-label">{o.source === 'Demo' ? 'Sample listing' : o.source || 'Verified source'}</span><Link href={`/opportunities/${encodeURIComponent(o.id)}`} className="text-link">View details <ArrowUpRight size={15}/></Link></div>
+    <div className="card-footer" style={{ flexWrap: 'wrap', gap: 10 }}>
+      <span className="source-label">{contributorLabel || o.source || 'Verified source'}</span>
+      <OpportunityCardActions
+        opportunity={o}
+        tracked={tracked}
+        reminderSet={reminderSet}
+        onTracked={(id) => {
+          setTracked(true);
+          onTracked?.(id);
+        }}
+        onReminderSet={(id) => {
+          setReminderSet(true);
+          onReminderSet?.(id);
+        }}
+        onNotice={setNotice}
+      />
+    </div>
   </article>;
 }

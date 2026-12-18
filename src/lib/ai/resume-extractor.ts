@@ -1,4 +1,5 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import crypto from 'crypto';
 import { z } from 'zod';
 import type { PdfParseResult } from '../pdf-parser';
 
@@ -42,14 +43,14 @@ const stringArray = z.preprocess((val) => {
 // ─── Strict Zod Schemas ─────────────────────────────────────────────────────
 
 export const PersonalInfoSchema = z.object({
-  name: z.preprocess((v) => (v ? String(v).trim() : null), z.string().nullable().default(null)),
-  headline: z.preprocess((v) => (v ? String(v).trim() : null), z.string().nullable().default(null)),
-  email: z.preprocess((v) => (v ? String(v).trim() : null), z.string().nullable().default(null)),
-  phone: z.preprocess((v) => (v ? String(v).trim() : null), z.string().nullable().default(null)),
-  location: z.preprocess((v) => (v ? String(v).trim() : null), z.string().nullable().default(null)),
-  linkedin: z.preprocess((v) => (v ? String(v).trim() : null), z.string().nullable().default(null)),
-  github: z.preprocess((v) => (v ? String(v).trim() : null), z.string().nullable().default(null)),
-  portfolio: z.preprocess((v) => (v ? String(v).trim() : null), z.string().nullable().default(null)),
+  name: stringOrNull,
+  headline: stringOrNull,
+  email: stringOrNull,
+  phone: stringOrNull,
+  location: stringOrNull,
+  linkedin: stringOrNull,
+  github: stringOrNull,
+  portfolio: stringOrNull,
 }).default({});
 
 export const EducationItemSchema = z.object({
@@ -141,17 +142,89 @@ function safeProviderError(error: unknown): string {
   return (error instanceof Error ? error.message : String(error))
     .replace(/https?:\/\/\S+/gi, '[provider-url]')
     .replace(/(api[_-]?key|authorization|bearer|token|secret)\s*[:=]\s*\S+/gi, '$1: [redacted]')
+    .replace(/\b(?:AIza[0-9A-Za-z_-]{20,}|gsk_[0-9A-Za-z_-]{16,}|sk-[0-9A-Za-z_-]{16,})\b/g, '[redacted-key]')
     .slice(0, 600);
 }
 
-function parseProviderJson(text: string): Record<string, unknown> {
-  const cleaned = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+/**
+ * Removes trailing commas before `}` or `]` outside of JSON string literals.
+ */
+function stripTrailingCommas(input: string): string {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (inString) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+
+    if (ch === ',') {
+      let j = i + 1;
+      while (j < input.length && /\s/.test(input[j])) j += 1;
+      if (j < input.length && (input[j] === '}' || input[j] === ']')) {
+        continue;
+      }
+    }
+
+    out += ch;
+  }
+
+  return out;
+}
+
+export function parseProviderJson(text: string): Record<string, unknown> {
+  if (typeof text !== 'string' || text.trim().length === 0) {
+    throw new Error('AI provider returned an empty response.');
+  }
+
+  // Prefer fenced JSON block if present, otherwise use full trimmed text
+  const fenceMatch = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  const cleaned = (fenceMatch ? fenceMatch[1] : text)
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
   const start = cleaned.indexOf('{');
   const end = cleaned.lastIndexOf('}');
   if (start < 0 || end <= start) {
     throw new Error('AI provider returned invalid JSON (no JSON object found).');
   }
-  return JSON.parse(cleaned.slice(start, end + 1));
+
+  const candidate = cleaned.slice(start, end + 1);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(candidate);
+  } catch {
+    try {
+      parsed = JSON.parse(stripTrailingCommas(candidate));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Syntax error';
+      throw new Error(`AI provider returned malformed JSON: ${msg}`);
+    }
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('AI provider returned JSON that is not an object.');
+  }
+
+  return parsed as Record<string, unknown>;
 }
 
 function chatCompletionText(message: unknown): string {
@@ -201,7 +274,7 @@ function isTransientGeminiError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   const status = getGeminiStatus(error);
   return [429, 500, 502, 503, 504].includes(status ?? -1)
-    || /\b(429|500|502|503|504)\b|high demand|overloaded|temporarily unavailable|fetch failed|ECONNRESET|ETIMEDOUT/i.test(message);
+    || /\b(429|500|502|503|504)\b|high demand|overloaded|temporarily unavailable|fetch failed|ECONNRESET|ETIMEDOUT|timed out|timeout/i.test(message);
 }
 
 function isModelUnavailableError(error: unknown): boolean {
@@ -276,7 +349,7 @@ Rules:
 1. Return ONLY valid JSON.
 2. Missing or unknown scalar fields MUST be null (never undefined).
 3. Missing or empty list fields MUST be [] (empty array).
-4. Do not invent facts not present in the document.
+4. NEVER fabricate, infer, or guess any facts not explicitly present in the document.
 5. Extract accurately and categorize skills into the appropriate buckets.`;
 
 async function callGemini(
@@ -297,7 +370,7 @@ async function callGemini(
 
   // Multimodal inline PDF for scanned OCR or when buffer is provided and scanned is flagged
   const contentParts: (string | { inlineData: { data: string; mimeType: string } })[] = [prompt];
-  if (pdfBuffer && isScanned) {
+  if (pdfBuffer && pdfBuffer.length > 0 && isScanned) {
     contentParts.push({
       inlineData: {
         data: pdfBuffer.toString('base64'),
@@ -307,7 +380,7 @@ async function callGemini(
   }
 
   let lastError: unknown;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const result = await withTimeout(
         model.generateContent(contentParts),
@@ -319,7 +392,7 @@ async function callGemini(
       return text;
     } catch (error) {
       lastError = error;
-      if (!isTransientGeminiError(error) || attempt === 2) break;
+      if (!isTransientGeminiError(error) || attempt === 1) break;
       await sleep(1000 * 2 ** attempt);
     }
   }
@@ -447,8 +520,8 @@ export function extractResumeHeuristically(text: string): ExtractedResume {
   const emailMatch = text.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
   const email = emailMatch ? emailMatch[1] : null;
 
-  // Extract Phone (e.g., +1-555-0100, (555) 555-0100, +91 9876543210, etc.)
-  const phoneMatch = text.match(/(?:\+?\d{1,3}[-.\s]?)?(?:\(?\d{2,4}\)?[-.\s]?)?\d{3,4}[-.\s]?\d{4}/);
+  // Extract Phone (e.g., +1-555-0100, (555) 555-0100, +91 9876543210; avoid matching year ranges like 2020-2024)
+  const phoneMatch = text.match(/(?:(?:\+\d{1,3}[-.\s]?)(?:\(?\d{2,4}\)?[-.\s]?)?\d{3,5}[-.\s]?\d{4,5}|\(\d{3}\)[-.\s]?\d{3}[-.\s]?\d{4}|\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b)/);
   const phone = phoneMatch ? phoneMatch[0].trim() : null;
 
   // Extract LinkedIn
@@ -521,21 +594,36 @@ export function extractResumeHeuristically(text: string): ExtractedResume {
   extractedSkills.cloud = findSkills(KNOWN_CLOUD);
   extractedSkills.ai_ml = findSkills(KNOWN_AIML);
 
+  const SECTION_BOUNDARY = '(?:\\n\\s*(?:education|academic background|technical skills|skills|work experience|professional experience|experience|projects|technical projects|certifications|certificates|licenses & certifications|awards|honors|achievements|hackathons|extracurriculars|extracurricular activities|activities|interests|hobbies)\\b|$)';
+
+  const extractSectionLines = (headerPattern: string): string[] => {
+    const re = new RegExp(`(?:^|\\n)\\s*(?:${headerPattern})[:\\s]*\\n([\\s\\S]*?)(?=${SECTION_BOUNDARY})`, 'i');
+    const match = text.match(re);
+    if (!match) return [];
+    return match[1]
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^[\s•\-*▪◦·]+/, '').trim())
+      .filter((l) => l.length > 0);
+  };
+
   // Extract Education items
   const education: EducationItem[] = [];
-  const eduMatch = text.match(/(?:education|academic background)[\s\S]*?(?=(?:skills|experience|projects|certifications|$))/i);
-  if (eduMatch) {
-    const eduText = eduMatch[0];
-    const degreeMatch = eduText.match(/\b(B\.?Tech|B\.?E\.?|B\.?S\.?|Bachelor|M\.?Tech|M\.?S\.?|Master|Ph\.?D)\b[^\n,]*/i);
-    const gradMatch = eduText.match(/\b(20\d{2})\b/);
+  const eduLines = extractSectionLines('education|academic background|academics');
+  if (eduLines.length > 0) {
+    const eduText = eduLines.join('\n');
+    const degreeMatch = eduText.match(/\b(B\.?Tech|B\.?E\.?|B\.?S\.?|B\.?Sc|Bachelor|M\.?Tech|M\.?S\.?|M\.?Sc|Master|Ph\.?D|BCA|MCA|MBA)\b[^\n,]*/i);
+    const years = eduText.match(/\b(20\d{2})\b/g) || [];
     const cgpaMatch = eduText.match(/\b(?:cgpa|gpa|percentage)[:\s]*([0-9.]+)/i);
 
+    const firstYear = years[0];
+    const lastYear = years[years.length - 1];
+
     education.push({
-      institution: eduText.split('\n')[1]?.replace(/^education:?/i, '').trim() || null,
+      institution: eduLines[0]?.slice(0, 140) || null,
       degree: degreeMatch ? degreeMatch[0].trim() : null,
-      branch: eduText.match(/\b(CSE|Computer Science|ECE|Mechanical|Civil|IT)\b/i)?.[0] || null,
-      start_year: null,
-      grad_year: gradMatch ? parseInt(gradMatch[1], 10) : null,
+      branch: eduText.match(/\b(CSE|Computer Science(?: and Engineering)?|ECE|Mechanical|Civil|IT|Data Science|AI)\b/i)?.[0] || null,
+      start_year: years.length >= 2 && firstYear ? parseInt(firstYear, 10) : null,
+      grad_year: lastYear ? parseInt(lastYear, 10) : null,
       current_year: null,
       cgpa: cgpaMatch ? parseFloat(cgpaMatch[1]) : null,
       coursework: [],
@@ -544,44 +632,62 @@ export function extractResumeHeuristically(text: string): ExtractedResume {
 
   // Extract Experience items
   const experience: ExperienceItem[] = [];
-  const expMatch = text.match(/(?:work experience|professional experience|experience)[\s\S]*?(?=(?:skills|projects|education|certifications|$))/i);
-  if (expMatch) {
-    const expLines = expMatch[0].split('\n').filter((l) => l.trim().length > 0).slice(1);
-    if (expLines.length > 0) {
-      experience.push({
-        org: expLines[0]?.slice(0, 100) || null,
-        role: expLines[1]?.slice(0, 100) || null,
-        type: 'Internship',
-        dates: expLines.find((l) => /\b(20\d{2})\b/.test(l)) || null,
-        responsibilities: expLines.slice(2, 6),
-        achievements: [],
-      });
-    }
+  const expLines = extractSectionLines('work experience|professional experience|experience|internships');
+  if (expLines.length > 0) {
+    experience.push({
+      org: expLines[0]?.slice(0, 120) || null,
+      role: expLines[1]?.slice(0, 120) || null,
+      type: null,
+      dates: expLines.find((l) => /\b(20\d{2}|present|current)\b/i.test(l)) || null,
+      responsibilities: expLines.slice(2, 8),
+      achievements: [],
+    });
   }
 
   // Extract Projects items
   const projects: ProjectItem[] = [];
-  const projMatch = text.match(/(?:projects|technical projects)[\s\S]*?(?=(?:skills|experience|education|certifications|$))/i);
-  if (projMatch) {
-    const projLines = projMatch[0].split('\n').filter((l) => l.trim().length > 0).slice(1);
-    if (projLines.length > 0) {
-      projects.push({
-        title: projLines[0]?.slice(0, 100) || null,
-        desc: projLines.slice(1, 3).join(' ') || null,
-        tech: extractedSkills.languages.slice(0, 3),
-        contributions: [],
-        github: null,
-        live_url: null,
-      });
+  const projLines = extractSectionLines('projects|technical projects|academic projects|personal projects');
+  if (projLines.length > 0) {
+    // Group consecutive lines or split by lines that look like titles (short, no leading bullet in original)
+    let current: ProjectItem | null = null;
+    for (const line of projLines) {
+      const gh = line.match(/(?:https?:\/\/)?(?:www\.)?github\.com\/[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)?/i)?.[0] || null;
+      if (!current || (line.length < 70 && !line.endsWith('.') && current.contributions.length > 0)) {
+        if (current) projects.push(current);
+        current = {
+          title: line.slice(0, 120),
+          desc: null,
+          tech: [],
+          contributions: [],
+          github: gh,
+          live_url: null,
+        };
+      } else {
+        if (!current.desc) {
+          current.desc = line;
+        } else {
+          current.contributions.push(line);
+        }
+        if (gh && !current.github) current.github = gh;
+      }
     }
+    if (current) projects.push(current);
   }
 
+  const certifications = extractSectionLines('certifications|certificates|licenses & certifications');
+  const awards = extractSectionLines('awards|honors|achievements|accomplishments');
+  const hackathons = extractSectionLines('hackathons|competitions');
+  const extracurriculars = extractSectionLines('extracurriculars|extracurricular activities|leadership|activities');
+  const interests = extractSectionLines('interests|hobbies')
+    .flatMap((l) => l.split(/[,;|]+/).map((s) => s.trim()))
+    .filter((s) => s.length > 0);
+
   const additional = {
-    certifications: [],
-    awards: [],
-    hackathons: [],
-    extracurriculars: [],
-    interests: [],
+    certifications,
+    awards,
+    hackathons,
+    extracurriculars,
+    interests,
   };
 
   return {
@@ -613,18 +719,45 @@ export function extractResumeHeuristically(text: string): ExtractedResume {
 
 // ─── Main Extraction Orchestrator ───────────────────────────────────────────
 
+function validateExtractedPayload(rawJson: Record<string, unknown>): ExtractedResume {
+  const parsed = ExtractedResumeSchema.safeParse(rawJson);
+  if (!parsed.success) {
+    throw new Error(`Schema validation failed: ${parsed.error.issues[0]?.message || 'invalid structure'}`);
+  }
+  return {
+    ...parsed.data,
+    education_details: parsed.data.education_details || parsed.data.education,
+    skills_breakdown: parsed.data.skills_breakdown || parsed.data.skills,
+    certifications: parsed.data.certifications?.length ? parsed.data.certifications : parsed.data.additional.certifications,
+    awards: parsed.data.awards?.length ? parsed.data.awards : parsed.data.additional.awards,
+    hackathons: parsed.data.hackathons?.length ? parsed.data.hackathons : parsed.data.additional.hackathons,
+    extracurriculars: parsed.data.extracurriculars?.length ? parsed.data.extracurriculars : parsed.data.additional.extracurriculars,
+    interests: parsed.data.interests?.length ? parsed.data.interests : parsed.data.additional.interests,
+  };
+}
+
 export async function extractResume(input: {
   parsedPdf: PdfParseResult;
   pdfBuffer?: Buffer;
+  requestId?: string;
 }): Promise<ResumeExtractionResult> {
   const { parsedPdf, pdfBuffer } = input;
+  const requestId = input.requestId || crypto.randomUUID();
+  const startedAt = Date.now();
   const isScanned = parsedPdf.isScanned;
+  const trimmedText = parsedPdf.text.trim();
+  const useInlinePdf = Boolean(pdfBuffer && pdfBuffer.length > 0 && (isScanned || trimmedText.length < 400));
+
+  console.info(
+    `[resume-extractor][${requestId}] Starting extraction (pages=${parsedPdf.pageCount}, chars=${parsedPdf.characterCount}, isScanned=${isScanned}, inlinePdf=${useInlinePdf})`,
+  );
+
   const prompt = `${RESUME_EXTRACTION_PROMPT}
 
 Document Text:
 ${parsedPdf.text.slice(0, 24000)}`;
 
-  let responseJson: Record<string, unknown> | null = null;
+  let validatedData: ExtractedResume | null = null;
   let activeProvider: ResumeExtractionResult['provider'] = 'gemini';
   let usedModel = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
 
@@ -635,26 +768,27 @@ ${parsedPdf.text.slice(0, 24000)}`;
 
   let geminiError: unknown = new Error('GEMINI_API_KEY is not configured');
 
-  // 1. Primary Gemini (supports inline PDF OCR if scanned)
-  if (genAI) {
+  // 1. Primary Gemini (supports inline PDF OCR if scanned or text is sparse)
+  if (genAI && (trimmedText.length >= 15 || useInlinePdf)) {
     try {
       const responseText = await callGemini(
         genAI,
         primaryModel,
         prompt,
         pdfBuffer,
-        isScanned,
+        useInlinePdf,
       );
-      responseJson = parseProviderJson(responseText);
-      activeProvider = isScanned && pdfBuffer ? 'gemini-multimodal' : 'gemini';
+      validatedData = validateExtractedPayload(parseProviderJson(responseText));
+      activeProvider = useInlinePdf ? 'gemini-multimodal' : 'gemini';
       usedModel = primaryModel;
     } catch (err) {
       geminiError = err;
+      console.warn(`[resume-extractor][${requestId}] Gemini (${primaryModel}) failed: ${safeProviderError(err)}`);
     }
 
     // Secondary Gemini Model fallback
     if (
-      !responseJson &&
+      !validatedData &&
       primaryModel !== fallbackModel &&
       (isTransientGeminiError(geminiError) || isModelUnavailableError(geminiError))
     ) {
@@ -664,44 +798,48 @@ ${parsedPdf.text.slice(0, 24000)}`;
           fallbackModel,
           prompt,
           pdfBuffer,
-          isScanned,
+          useInlinePdf,
         );
-        responseJson = parseProviderJson(responseText);
-        activeProvider = isScanned && pdfBuffer ? 'gemini-multimodal' : 'gemini';
+        validatedData = validateExtractedPayload(parseProviderJson(responseText));
+        activeProvider = useInlinePdf ? 'gemini-multimodal' : 'gemini';
         usedModel = fallbackModel;
       } catch (err) {
         geminiError = err;
+        console.warn(`[resume-extractor][${requestId}] Gemini fallback (${fallbackModel}) failed: ${safeProviderError(err)}`);
       }
     }
   }
 
-  // 2. Groq Fallback (openai/gpt-oss-120b)
-  if (!responseJson && process.env.GROQ_API_KEY) {
+  // 2. Groq Fallback (openai/gpt-oss-120b) — requires meaningful text
+  if (!validatedData && process.env.GROQ_API_KEY && trimmedText.length >= 15) {
     try {
       const groqText = await callGroq(prompt);
-      responseJson = parseProviderJson(groqText);
+      validatedData = validateExtractedPayload(parseProviderJson(groqText));
       activeProvider = 'groq';
       usedModel = process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
-    } catch {
-      // Groq failed, proceed to OpenRouter
+    } catch (err) {
+      console.warn(`[resume-extractor][${requestId}] Groq failed: ${safeProviderError(err)}`);
     }
   }
 
-  // 3. OpenRouter Fallback
-  if (!responseJson && process.env.OPENROUTER_API_KEY) {
+  // 3. OpenRouter Fallback — requires meaningful text
+  if (!validatedData && process.env.OPENROUTER_API_KEY && trimmedText.length >= 15) {
     try {
       const openRouterText = await callOpenRouter(prompt);
-      responseJson = parseProviderJson(openRouterText);
+      validatedData = validateExtractedPayload(parseProviderJson(openRouterText));
       activeProvider = 'openrouter';
       usedModel = process.env.OPENROUTER_MODEL || 'qwen/qwen3.6-flash';
-    } catch {
-      // OpenRouter failed, proceed to heuristic
+    } catch (err) {
+      console.warn(`[resume-extractor][${requestId}] OpenRouter failed: ${safeProviderError(err)}`);
     }
   }
 
-  // 4. Heuristic Fallback (deterministic fallback ensuring zero downtime)
-  if (!responseJson) {
+  // 4. Heuristic Fallback (deterministic fallback ensuring zero downtime and zero fabricated data)
+  if (!validatedData) {
     const heuristic = extractResumeHeuristically(parsedPdf.text);
+    console.info(
+      `[resume-extractor][${requestId}] Completed via heuristic-fallback in ${Date.now() - startedAt}ms`,
+    );
     return {
       extracted: heuristic,
       provider: 'heuristic-fallback',
@@ -712,34 +850,12 @@ ${parsedPdf.text.slice(0, 24000)}`;
     };
   }
 
-  // Validate and coerce against Zod schema
-  const parsed = ExtractedResumeSchema.safeParse(responseJson);
-  if (!parsed.success) {
-    // If provider gave slightly malformed schema, fall back to heuristic merged with raw
-    const heuristic = extractResumeHeuristically(parsedPdf.text);
-    return {
-      extracted: heuristic,
-      provider: 'heuristic-fallback',
-      model: 'fallback-after-schema-failure',
-      isScanned: parsedPdf.isScanned,
-      pageCount: parsedPdf.pageCount,
-      sectionsCount: parsedPdf.sections.length,
-    };
-  }
-
-  const normalized: ExtractedResume = {
-    ...parsed.data,
-    education_details: parsed.data.education_details || parsed.data.education,
-    skills_breakdown: parsed.data.skills_breakdown || parsed.data.skills,
-    certifications: parsed.data.certifications?.length ? parsed.data.certifications : parsed.data.additional.certifications,
-    awards: parsed.data.awards?.length ? parsed.data.awards : parsed.data.additional.awards,
-    hackathons: parsed.data.hackathons?.length ? parsed.data.hackathons : parsed.data.additional.hackathons,
-    extracurriculars: parsed.data.extracurriculars?.length ? parsed.data.extracurriculars : parsed.data.additional.extracurriculars,
-    interests: parsed.data.interests?.length ? parsed.data.interests : parsed.data.additional.interests,
-  };
+  console.info(
+    `[resume-extractor][${requestId}] Completed via ${activeProvider} (${usedModel}) in ${Date.now() - startedAt}ms`,
+  );
 
   return {
-    extracted: normalized,
+    extracted: validatedData,
     provider: activeProvider,
     model: usedModel,
     isScanned: parsedPdf.isScanned,

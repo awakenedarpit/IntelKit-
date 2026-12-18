@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import { safeReadJson } from '@/lib/safe-fetch';
 import {
   Sparkles,
   RefreshCw,
@@ -76,8 +77,8 @@ export function AIFitReportView({ opportunity, initialReport }: AIFitReportProps
       // 1. Try API route first
       const res = await fetch(`/api/fit-report?opportunity_id=${encodeURIComponent(opportunity.id)}`);
       if (res.ok) {
-        const data = await res.json();
-        if (data.report) {
+        const data = await safeReadJson<{ report?: FitReport }>(res);
+        if (data?.report) {
           setReport(data.report);
           setLoading(false);
           return;
@@ -148,12 +149,12 @@ export function AIFitReportView({ opportunity, initialReport }: AIFitReportProps
       });
 
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || 'Failed to generate fit report. Please try again.');
+        const data = await safeReadJson<{ error?: string }>(res);
+        throw new Error(data?.error || 'Failed to generate fit report. Please try again.');
       }
 
-      const result = await res.json();
-      if (result.report) {
+      const result = await safeReadJson<{ report?: FitReport }>(res);
+      if (result?.report) {
         setReport(result.report);
       } else {
         throw new Error('No report data returned by the analysis engine.');
@@ -407,7 +408,7 @@ export function AIFitReportView({ opportunity, initialReport }: AIFitReportProps
       <div className="fit-score-hero">
         {/* Radial gauge */}
         <div className="fit-radial-wrapper">
-          <svg className="fit-radial-svg" width="130" height="130" viewBox="0 0 130 130">
+          <svg className="fit-radial-svg" width="130" height="130" viewBox="0 0 130 130" aria-hidden="true">
             <circle
               className="fit-radial-bg"
               cx="65"

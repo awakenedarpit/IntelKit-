@@ -22,6 +22,15 @@ interface SubmitOpportunityModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSubmitted?: (opportunity?: Opportunity) => void;
+  currentUser?: { id: string } | null;
+}
+
+interface DuplicateOpportunityPreview {
+  id: string;
+  title: string;
+  organization: string;
+  url?: string;
+  category?: string;
 }
 
 const CATEGORIES = [
@@ -37,19 +46,72 @@ const CATEGORIES = [
 
 type ProgressStage = 'idle' | 'fetching' | 'extracting' | 'validating' | 'done' | 'error';
 
-export function SubmitOpportunityModal({ isOpen, onClose, onSubmitted }: SubmitOpportunityModalProps) {
+function toExternalUrl(rawUrl: string | null | undefined): string {
+  if (!rawUrl) return '#';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '#';
+  const candidate = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : trimmed.startsWith('//')
+      ? `https:${trimmed}`
+      : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    return ['http:', 'https:'].includes(parsed.protocol) ? parsed.toString() : '#';
+  } catch {
+    return '#';
+  }
+}
+
+function prepareUrl(raw: string): { valid: boolean; url: string; error?: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { valid: false, url: '', error: 'Please enter a valid opportunity URL.' };
+  }
+
+  const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withProtocol);
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      return { valid: false, url: withProtocol, error: 'URL must use http:// or https://' };
+    }
+    if (['localhost', '127.0.0.1', '0.0.0.0', '::1'].includes(parsed.hostname)) {
+      return { valid: false, url: withProtocol, error: 'Please enter a publicly reachable URL, not a local address.' };
+    }
+    return { valid: true, url: parsed.toString() };
+  } catch {
+    return { valid: false, url: trimmed, error: 'Please enter a valid URL including http:// or https://' };
+  }
+}
+
+export function SubmitOpportunityModal({ isOpen, onClose, onSubmitted, currentUser }: SubmitOpportunityModalProps) {
   const [url, setUrl] = useState('');
   const [category, setCategory] = useState('Internship');
   const [notes, setNotes] = useState('');
   const [stage, setStage] = useState<ProgressStage>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [createdOpportunity, setCreatedOpportunity] = useState<Opportunity | null>(null);
-  const [user, setUser] = useState<{ id: string } | null>(null);
+  const [duplicateOpportunity, setDuplicateOpportunity] = useState<DuplicateOpportunityPreview | null>(null);
+  const [user, setUser] = useState<{ id: string } | null>(currentUser ?? null);
+  const [checkingAuth, setCheckingAuth] = useState(false);
 
-  // Check auth
+  // Sync user & reset transient modal state when opened
   useEffect(() => {
     if (!isOpen) return;
+
+    setStage('idle');
+    setErrorMessage(null);
+    setCreatedOpportunity(null);
+    setDuplicateOpportunity(null);
+
+    if (currentUser !== undefined) {
+      setUser(currentUser);
+      setCheckingAuth(false);
+      return;
+    }
+
     let active = true;
+    setCheckingAuth(true);
     async function checkUser() {
       try {
         const supabase = createClient();
@@ -57,11 +119,13 @@ export function SubmitOpportunityModal({ isOpen, onClose, onSubmitted }: SubmitO
         if (active) setUser(u ? { id: u.id } : null);
       } catch {
         if (active) setUser(null);
+      } finally {
+        if (active) setCheckingAuth(false);
       }
     }
     void checkUser();
     return () => { active = false; };
-  }, [isOpen]);
+  }, [isOpen, currentUser]);
 
   // Handle escape key
   useEffect(() => {
@@ -81,17 +145,11 @@ export function SubmitOpportunityModal({ isOpen, onClose, onSubmitted }: SubmitO
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setErrorMessage(null);
+    setDuplicateOpportunity(null);
 
-    const cleanUrl = url.trim();
-    if (!cleanUrl) {
-      setErrorMessage('Please enter a valid opportunity URL.');
-      return;
-    }
-
-    try {
-      new URL(cleanUrl);
-    } catch {
-      setErrorMessage('Please enter a valid URL including http:// or https://');
+    const check = prepareUrl(url);
+    if (!check.valid) {
+      setErrorMessage(check.error || 'Please enter a valid opportunity URL.');
       return;
     }
 
@@ -100,7 +158,6 @@ export function SubmitOpportunityModal({ isOpen, onClose, onSubmitted }: SubmitO
       return;
     }
 
-    // Begin multi-stage progress
     setStage('fetching');
 
     const timer1 = setTimeout(() => {
@@ -116,7 +173,7 @@ export function SubmitOpportunityModal({ isOpen, onClose, onSubmitted }: SubmitO
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          url: cleanUrl,
+          url: check.url,
           category,
           notes: notes.trim()
         })
@@ -125,19 +182,28 @@ export function SubmitOpportunityModal({ isOpen, onClose, onSubmitted }: SubmitO
       clearTimeout(timer1);
       clearTimeout(timer2);
 
+      const payload = await res.json().catch(() => null);
+
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.message || data.error || 'Failed to process opportunity submission.');
+        if (res.status === 409 && payload?.duplicate && payload?.existingOpportunity) {
+          setDuplicateOpportunity(payload.existingOpportunity as DuplicateOpportunityPreview);
+        }
+        const msg =
+          payload?.message ||
+          payload?.error ||
+          (res.status === 401
+            ? 'Your session expired. Please sign in again to submit an opportunity.'
+            : 'Failed to process opportunity submission.');
+        throw new Error(msg);
       }
 
-      const result = await res.json();
       setStage('done');
-      if (result.opportunity) {
-        setCreatedOpportunity(result.opportunity);
+      if (payload?.opportunity) {
+        setCreatedOpportunity(payload.opportunity as Opportunity);
       }
 
       if (onSubmitted) {
-        onSubmitted(result.opportunity);
+        onSubmitted(payload?.opportunity as Opportunity | undefined);
       }
     } catch (err) {
       clearTimeout(timer1);
@@ -154,10 +220,13 @@ export function SubmitOpportunityModal({ isOpen, onClose, onSubmitted }: SubmitO
     setStage('idle');
     setErrorMessage(null);
     setCreatedOpportunity(null);
+    setDuplicateOpportunity(null);
   }
 
+  const isProcessing = stage === 'fetching' || stage === 'extracting' || stage === 'validating';
+
   return (
-    <div className="modal-backdrop" onClick={stage === 'fetching' || stage === 'extracting' || stage === 'validating' ? undefined : onClose}>
+    <div className="modal-backdrop" onClick={isProcessing ? undefined : onClose}>
       <div className="modal-card" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="modal-title">
         <div className="modal-head">
           <div className="modal-title-wrap">
@@ -169,7 +238,7 @@ export function SubmitOpportunityModal({ isOpen, onClose, onSubmitted }: SubmitO
               <h2 id="modal-title">Submit an Opportunity</h2>
             </div>
           </div>
-          {stage !== 'fetching' && stage !== 'extracting' && stage !== 'validating' && (
+          {!isProcessing && (
             <button className="modal-close-btn" onClick={onClose} aria-label="Close modal">
               <X size={18} />
             </button>
@@ -192,6 +261,17 @@ export function SubmitOpportunityModal({ isOpen, onClose, onSubmitted }: SubmitO
                 <span className="soft-tag">{createdOpportunity.category}</span>
                 <b>{createdOpportunity.title}</b>
                 <small>{createdOpportunity.organization}</small>
+                {createdOpportunity.url && (
+                  <a
+                    href={toExternalUrl(createdOpportunity.url)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-link"
+                    style={{ marginTop: 6, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                  >
+                    Official link <ArrowRight size={13} />
+                  </a>
+                )}
               </div>
             )}
 
@@ -214,7 +294,7 @@ export function SubmitOpportunityModal({ isOpen, onClose, onSubmitted }: SubmitO
               </button>
             </div>
           </div>
-        ) : stage === 'fetching' || stage === 'extracting' || stage === 'validating' ? (
+        ) : isProcessing ? (
           <div className="modal-progress-view">
             <div className="progress-spinner-wrap">
               <Sparkles size={32} className="spin-slow text-mint" />
@@ -259,11 +339,24 @@ export function SubmitOpportunityModal({ isOpen, onClose, onSubmitted }: SubmitO
             {errorMessage && (
               <div className="fit-error-alert" role="alert">
                 <AlertTriangle size={16} />
-                <span>{errorMessage}</span>
+                <div>
+                  <span>{errorMessage}</span>
+                  {duplicateOpportunity && (
+                    <div style={{ marginTop: 6 }}>
+                      <Link
+                        href={`/opportunities/${encodeURIComponent(duplicateOpportunity.id)}`}
+                        className="text-link"
+                        onClick={onClose}
+                      >
+                        View existing listing <ArrowRight size={13} />
+                      </Link>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
-            {!user && (
+            {!checkingAuth && !user && (
               <div className="fit-auth-callout" style={{ margin: '10px 0' }}>
                 <p>You must be signed in to submit an opportunity.</p>
                 <Link href="/login" className="button button-secondary" style={{ marginTop: 8 }}>
@@ -279,12 +372,13 @@ export function SubmitOpportunityModal({ isOpen, onClose, onSubmitted }: SubmitO
               </label>
               <input
                 id="opp-url"
-                type="url"
+                type="text"
+                inputMode="url"
                 required
                 placeholder="https://company.com/careers/internship-2027"
                 value={url}
                 onChange={e => setUrl(e.target.value)}
-                disabled={!user}
+                disabled={!checkingAuth && !user}
               />
               <span className="field-hint">Direct link to official posting, application page, or announcement</span>
             </div>
@@ -298,7 +392,7 @@ export function SubmitOpportunityModal({ isOpen, onClose, onSubmitted }: SubmitO
                 id="opp-category"
                 value={category}
                 onChange={e => setCategory(e.target.value)}
-                disabled={!user}
+                disabled={!checkingAuth && !user}
               >
                 {CATEGORIES.map(c => (
                   <option key={c} value={c}>{c}</option>
@@ -317,7 +411,7 @@ export function SubmitOpportunityModal({ isOpen, onClose, onSubmitted }: SubmitO
                 placeholder="e.g. Requires React & Python, stipend ₹40,000/mo, deadline in 2 weeks"
                 value={notes}
                 onChange={e => setNotes(e.target.value)}
-                disabled={!user}
+                disabled={!checkingAuth && !user}
               />
             </div>
 
@@ -332,10 +426,10 @@ export function SubmitOpportunityModal({ isOpen, onClose, onSubmitted }: SubmitO
               <button
                 type="submit"
                 className="button button-primary"
-                disabled={!user || !url.trim()}
+                disabled={checkingAuth || !user || !url.trim()}
               >
                 <Sparkles size={16} />
-                Extract & Publish
+                {checkingAuth ? 'Checking session...' : 'Extract & Publish'}
               </button>
             </div>
           </form>

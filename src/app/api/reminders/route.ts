@@ -2,9 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getAuthUserId } from '@/lib/auth-helper';
 import { getAdminSupabase } from '@/lib/supabase';
-import { demoOpportunities } from '@/lib/demo-data';
 import type { Opportunity } from '@/lib/types';
+import { resolveOpportunitiesMap } from '@/lib/opportunity-lookup';
 import { calculateReminderDateTime, computeUrgency } from '@/lib/reminders-calc';
+import { dedupeByOpportunityId } from '@/lib/safe-fetch';
 
 const postSchema = z.object({
   id: z.string().uuid().optional(),
@@ -48,15 +49,21 @@ export async function GET(req: NextRequest) {
   }
 
   // Fetch opportunities to enrich reminders
-  const remindersWithMeta = (data || []).map((r) => {
-    const opp: Opportunity | undefined = demoOpportunities.find((d) => d.id === r.opportunity_id);
-    const urgencyMeta = computeUrgency(opp?.deadline);
-    return {
-      ...r,
-      opportunity: opp || null,
-      ...urgencyMeta,
-    };
-  });
+  const oppMap = await resolveOpportunitiesMap(
+    db,
+    (data || []).map((r) => r.opportunity_id),
+  );
+  const remindersWithMeta = dedupeByOpportunityId(
+    (data || []).map((r) => {
+      const opp = oppMap.get(r.opportunity_id);
+      const urgencyMeta = computeUrgency(opp?.deadline);
+      return {
+        ...r,
+        opportunity: opp || null,
+        ...urgencyMeta,
+      };
+    }),
+  );
 
   return NextResponse.json({ ok: true, reminders: remindersWithMeta });
 }
@@ -80,17 +87,15 @@ export async function POST(req: NextRequest) {
     }
 
     // Resolve opportunity deadline
-    let opp: Opportunity | undefined = demoOpportunities.find((d) => d.id === parsed.opportunity_id);
-    if (!opp) {
-      const { data } = await db.from('opportunities').select('*').eq('id', parsed.opportunity_id).maybeSingle();
-      if (data) opp = data as Opportunity;
-    }
+    let opp: Opportunity | undefined;
+    const { data } = await db.from('opportunities').select('*').eq('id', parsed.opportunity_id).maybeSingle();
+    if (data) opp = data as Opportunity;
 
     const calculatedDateTime =
       parsed.reminder_datetime ||
       calculateReminderDateTime(opp?.deadline, parsed.reminder_type, parsed.custom_date);
 
-    // Check if an existing reminder exists for this user + opportunity + reminder_type
+    // Check if an existing reminder exists for this user + opportunity (at most one per opportunity)
     let reminderId = parsed.id;
     if (!reminderId) {
       const { data: existing } = await db
@@ -98,7 +103,7 @@ export async function POST(req: NextRequest) {
         .select('id')
         .eq('user_id', userId)
         .eq('opportunity_id', parsed.opportunity_id)
-        .eq('reminder_type', parsed.reminder_type)
+        .limit(1)
         .maybeSingle();
 
       if (existing?.id) {

@@ -1,4 +1,5 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { getAdminSupabase } from './supabase';
 import type { Opportunity } from './types';
@@ -252,14 +253,35 @@ export async function scrapeUrl(url: string) {
   };
 }
 
+function toExternalUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return trimmed;
+  const candidate = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : trimmed.startsWith('//')
+      ? `https:${trimmed}`
+      : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (['http:', 'https:'].includes(parsed.protocol)) {
+      return parsed.toString();
+    }
+  } catch {
+    // Keep original if unparseable
+  }
+  return trimmed;
+}
+
 export async function extractOpportunity(input: {
   url: string;
   markdown: string;
   pageTitle?: string;
   submittedBy?: string;
+  submittedByName?: string;
   isCommunity?: boolean;
   visibilityStatus?: 'approved' | 'pending' | 'rejected' | 'archived';
   category?: string;
+  db?: SupabaseClient;
 }) {
   // Gemini is optional: when it is unavailable or not configured, continue to other providers.
   const geminiKey = process.env.GEMINI_API_KEY;
@@ -335,33 +357,64 @@ export async function extractOpportunity(input: {
     location: String(parsed.location || 'Not specified'),
     mode: String(parsed.mode || 'Not specified'),
     deadline: normalizedDate(parsed.deadline),
-    url: input.url,
+    url: toExternalUrl(input.url),
     description: String(parsed.description || 'Details were extracted from the source page. Verify on the official website.'),
     eligibility: Array.isArray(parsed.eligibility) ? parsed.eligibility.map(String).slice(0, 12) : [],
     skills: Array.isArray(parsed.skills) ? parsed.skills.map(String).slice(0, 20) : [],
-    source: 'Telegram / AI import',
+    source: input.isCommunity ? 'Community Submission' : 'Telegram / AI import',
     stipend: parsed.stipend ? String(parsed.stipend) : null,
     tags: Array.isArray(parsed.tags) ? parsed.tags.map(String).slice(0, 12) : [],
+    submitted_by: input.submittedBy || null,
+    submitted_by_name: input.submittedByName || null,
+    is_community: Boolean(input.isCommunity),
+    visibility_status: input.visibilityStatus || 'approved',
   };
 
-  const db = getAdminSupabase();
+  const db = input.db ?? getAdminSupabase();
   if (!db) {
     throw new Error('Supabase is not configured: set NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY to save imported opportunities.');
   }
   // `url` is already the unique deduplication key in 001_initial_schema.sql.
   // Do not write `external_id`: that column is not present in the deployed schema.
-  const { error } = await db.from('opportunities').upsert(
-    {
-      ...opp,
-      category: input.category || opp.category,
-      submitted_by: input.submittedBy || null,
-      is_community: Boolean(input.isCommunity),
-      visibility_status: input.visibilityStatus || 'approved',
-    },
-    { onConflict: 'url' },
-  );
+  const basePayload = {
+    ...opp,
+    category: input.category || opp.category,
+    submitted_by: input.submittedBy || null,
+    is_community: Boolean(input.isCommunity),
+    visibility_status: input.visibilityStatus || 'approved',
+  };
+
+  let { data: savedRow, error } = await db
+    .from('opportunities')
+    .upsert(
+      {
+        ...basePayload,
+        submitted_by_name: input.submittedByName || null,
+      },
+      { onConflict: 'url' },
+    )
+    .select('*')
+    .maybeSingle();
+
+  // Graceful fallback if submitted_by_name column hasn't been migrated yet
+  if (error && /submitted_by_name/i.test(error.message)) {
+    const { submitted_by_name: _ignored, ...fallbackPayload } = basePayload;
+    void _ignored;
+    const retry = await db
+      .from('opportunities')
+      .upsert(fallbackPayload, { onConflict: 'url' })
+      .select('*')
+      .maybeSingle();
+    savedRow = retry.data;
+    error = retry.error;
+  }
+
   if (error) throw new Error(`Supabase save failed: ${error.message}`);
-  return opp;
+  const result = (savedRow as Opportunity | null) ?? opp;
+  return {
+    ...result,
+    submitted_by_name: result.submitted_by_name ?? input.submittedByName ?? null,
+  };
 }
 
 export async function ingestLink(
@@ -371,6 +424,7 @@ export async function ingestLink(
     isCommunity?: boolean;
     visibilityStatus?: 'approved' | 'pending' | 'rejected' | 'archived';
     category?: string;
+    submittedByName?: string;
   },
 ) {
   const scraped = await scrapeUrl(url);
@@ -379,6 +433,7 @@ export async function ingestLink(
     markdown: scraped.markdown,
     pageTitle: scraped.title,
     submittedBy,
+    submittedByName: options?.submittedByName,
     isCommunity: options?.isCommunity,
     visibilityStatus: options?.visibilityStatus,
     category: options?.category,

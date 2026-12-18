@@ -3,10 +3,12 @@
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
+import { safeReadJson } from '@/lib/safe-fetch';
 import {
   Bell,
   Bookmark,
   BriefcaseBusiness,
+  CalendarClock,
   ChartNoAxesCombined,
   Clock,
   Compass,
@@ -16,7 +18,6 @@ import {
   Menu,
   Settings,
   UserRound,
-  WandSparkles,
   X,
   CheckCheck,
   AlertCircle,
@@ -24,16 +25,19 @@ import {
 } from 'lucide-react';
 import { useEffect, useState, useRef } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { openCookieSettings } from '@/components/cookie-consent-banner';
 import type { NotificationItem } from '@/lib/types';
 
 const nav = [
   { href: '/', label: 'Overview', icon: LayoutDashboard },
   { href: '/discover', label: 'Discover', icon: Compass },
+  { href: '/smart-filter', label: 'Smart filter', icon: CalendarClock },
   { href: '/community', label: 'Community', icon: Globe2 },
   { href: '/saved', label: 'Saved opportunities', icon: Bookmark },
   { href: '/tracker', label: 'Application tracker', icon: BriefcaseBusiness },
   { href: '/reminders', label: 'Smart reminders', icon: Clock },
   { href: '/ai-reports', label: 'AI fit reports', icon: ChartNoAxesCombined },
+  { href: '/notifications', label: 'Notifications', icon: Bell },
 ];
 
 function displayName(user: { user_metadata?: Record<string, unknown>; email?: string }) {
@@ -96,9 +100,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           try {
             const res = await fetch('/api/notifications');
             if (res.ok) {
-              const data = await res.json();
-              if (mounted && Array.isArray(data.notifications || data)) {
-                setNotifications(data.notifications || data);
+              const data = await safeReadJson<{ notifications?: NotificationItem[] } | NotificationItem[]>(res);
+              const list = Array.isArray(data) ? data : data?.notifications;
+              if (mounted && Array.isArray(list)) {
+                setNotifications(list);
                 loaded = true;
               }
             }
@@ -121,27 +126,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         }
 
         if (!loaded && mounted) {
-          // Sample initial deadline notifications for high-signal feedback
-          setNotifications([
-            {
-              id: 'n-1',
-              user_id: 'guest',
-              notification_channel: 'in_app',
-              title: 'Microsoft Imagine Cup',
-              message: 'Deadline approaching in 3 days! Complete submission materials.',
-              delivery_status: 'unread',
-              sent_at: new Date(Date.now() - 35 * 60 * 1000).toISOString(),
-            },
-            {
-              id: 'n-2',
-              user_id: 'guest',
-              notification_channel: 'in_app',
-              title: 'Google Summer of Code',
-              message: 'Proposal draft deadline alert: 7 days remaining.',
-              delivery_status: 'unread',
-              sent_at: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
-            },
-          ]);
+          setNotifications([]);
         }
       } catch (err) {
         console.error('Notifications error:', err);
@@ -231,12 +216,47 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     '/settings': 'Settings',
     '/saved': 'Saved opportunities',
     '/tracker': 'Application tracker',
+    '/smart-filter': 'Smart filter',
     '/reminders': 'Smart reminders',
     '/ai-reports': 'AI fit reports',
+    '/notifications': 'Notifications',
+    '/privacy': 'Privacy policy',
+    '/terms': 'Terms of service',
+    '/cookies': 'Cookie policy',
   };
 
   return (
     <div className="app-layout">
+      <style>{`
+        .ik-skip-link {
+          position: absolute;
+          left: -9999px;
+          top: 12px;
+          z-index: 200;
+          background: #063D2E;
+          color: #ffffff;
+          padding: 10px 16px;
+          border-radius: 8px;
+          font-size: 13px;
+          font-weight: 700;
+          text-decoration: none;
+          box-shadow: 0 8px 20px rgba(6, 61, 46, 0.25);
+        }
+        .ik-skip-link:focus {
+          left: 16px;
+          outline: 3px solid #20BF7A;
+          outline-offset: 2px;
+        }
+        .ik-footer-link:focus-visible,
+        .ik-footer-btn:focus-visible {
+          outline: 2px solid #063D2E;
+          outline-offset: 2px;
+          border-radius: 4px;
+        }
+      `}</style>
+      <a href="#main-content" className="ik-skip-link">
+        Skip to main content
+      </a>
       {/* Sidebar Navigation */}
       <aside className={`sidebar ${open ? 'sidebar-open' : ''}`}>
         <Link href="/" className="brand" onClick={() => setOpen(false)}>
@@ -264,7 +284,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Icon size={18} />
                 <span>{n.label}</span>
                 {n.href === '/saved' && <span className="nav-dot" />}
-                {n.href === '/reminders' && unreadCount > 0 && (
+                {n.href === '/notifications' && unreadCount > 0 && (
                   <span
                     style={{
                       marginLeft: 'auto',
@@ -291,21 +311,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span>My profile</span>
           </Link>
           <Link className={`nav-link ${path === '/settings' ? 'active' : ''}`} href="/settings" onClick={() => setOpen(false)}>
-            <Settings size={18} />
-            <span>Settings & integrations</span>
+            <Settings size={18} aria-hidden="true" />
+            <span>Settings</span>
           </Link>
         </nav>
 
         <div className="sidebar-bottom">
-          <div className="sidebar-tip">
-            <div className="tip-icon">
-              <WandSparkles size={17} />
-            </div>
-            <b>Your next opportunity awaits</b>
-            <p>Build your profile to get high-accuracy AI fit reports.</p>
-            <Link href="/profile">Complete profile ↗</Link>
-          </div>
-
           <div className="user-mini">
             <div className="avatar">{initials(userName)}</div>
             <div>
@@ -401,7 +412,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <b style={{ fontSize: 13, fontFamily: 'Manrope, sans-serif', color: '#11221C' }}>
+                      <b style={{ fontSize: 13, fontFamily: "var(--font-display), 'Plus Jakarta Sans', sans-serif", color: '#11221C' }}>
                         Deadline Alerts
                       </b>
                       {unreadCount > 0 && (
@@ -550,11 +561,86 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <div className="page-content">
+        <div id="main-content" tabIndex={-1} className="page-content">
           {children}
-          <footer className="footer">
-            <span>© 2026 IntelKit Signal Desk</span>
-            <span>Find • Extract • Stay Informed.</span>
+          <footer
+            className="footer"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+              color: '#3F524A',
+              fontSize: 12,
+              paddingTop: 20,
+              paddingBottom: 16,
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '10px 18px',
+              }}
+            >
+              <span style={{ fontWeight: 700, color: '#11221C' }}>
+                © 2026 IntelKit / OpportunityKit Signal Desk · Find • Extract • Stay Informed
+              </span>
+              <nav aria-label="Legal and privacy links" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 16px' }}>
+                <Link href="/privacy" className="ik-footer-link" style={{ color: '#063D2E', fontWeight: 700, textDecoration: 'underline' }}>
+                  Privacy Policy
+                </Link>
+                <Link href="/terms" className="ik-footer-link" style={{ color: '#063D2E', fontWeight: 700, textDecoration: 'underline' }}>
+                  Terms of Service
+                </Link>
+                <Link href="/cookies" className="ik-footer-link" style={{ color: '#063D2E', fontWeight: 700, textDecoration: 'underline' }}>
+                  Cookie Policy
+                </Link>
+                <button
+                  type="button"
+                  onClick={openCookieSettings}
+                  className="ik-footer-btn"
+                  style={{
+                    background: 'none',
+                    border: '1px solid #C8D6CF',
+                    borderRadius: 6,
+                    padding: '4px 10px',
+                    color: '#063D2E',
+                    fontWeight: 700,
+                    fontSize: 11,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Cookie Settings
+                </button>
+              </nav>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '6px 18px',
+                fontSize: 11,
+                color: '#3F524A',
+                borderTop: '1px solid #E1E8E4',
+                paddingTop: 10,
+              }}
+            >
+              <span>
+                <strong>Business Details:</strong> IntelKit / OpportunityKit Signal Desk · Operator: IntelKit · Contact:{' '}
+                <a href="mailto:support@intelkit.app" className="ik-footer-link" style={{ color: '#063D2E', textDecoration: 'underline' }}>
+                  support@intelkit.app
+                </a>{' '}
+                · Jurisdiction: Global / Remote-First
+              </span>
+              <span>
+                <strong>Font &amp; Icon Licenses:</strong> Google Fonts (SIL OFL 1.1) · Lucide Icons (ISC License)
+              </span>
+            </div>
           </footer>
         </div>
       </main>

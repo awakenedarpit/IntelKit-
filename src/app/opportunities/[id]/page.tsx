@@ -12,8 +12,8 @@ import {
   Globe,
   Tag
 } from 'lucide-react';
-import { demoOpportunities } from '@/lib/demo-data';
 import { getAdminSupabase } from '@/lib/supabase';
+import { formatDeadlineDisplay, getContributorLabel, toExternalUrl } from '@/lib/safe-fetch';
 import { AIFitReportView } from '@/components/ai-fit-report';
 import type { Opportunity } from '@/lib/types';
 
@@ -25,13 +25,28 @@ export default async function OpportunityDetail({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  let o: Opportunity | undefined = demoOpportunities.find(x => x.id === id);
+  let o: Opportunity | undefined;
   const db = getAdminSupabase();
-  if (!o && db) {
+  if (db) {
     const { data } = await db.from('opportunities').select('*').eq('id', id).maybeSingle();
     if (data) o = data as Opportunity;
   }
   if (!o) notFound();
+
+  let submittedByName = o.submitted_by_name || null;
+  if (!submittedByName && o.submitted_by && db && /^[0-9a-f-]{36}$/i.test(o.submitted_by)) {
+    const { data: profileData } = await db
+      .from('profiles')
+      .select('full_name')
+      .eq('id', o.submitted_by)
+      .maybeSingle();
+    if (profileData?.full_name) {
+      submittedByName = profileData.full_name;
+    }
+  }
+
+  const externalUrl = toExternalUrl(o.url);
+  const contributorLabel = getContributorLabel(submittedByName, o.submitted_by, o.is_community);
 
   return (
     <div className="opportunity-detail-container">
@@ -44,9 +59,9 @@ export default async function OpportunityDetail({
           <article className="panel detail-main">
             <div className="detail-eyebrow">
               <span className="soft-tag">{o.category}</span>
-              {o.is_community && (
+              {(o.is_community || contributorLabel) && (
                 <span className="community-pill">
-                  <Globe size={11} /> Community Sourced
+                  <Globe size={11} /> {contributorLabel || 'Community Sourced'}
                 </span>
               )}
               <span className="source-label">{o.source || 'Curated'}</span>
@@ -73,13 +88,7 @@ export default async function OpportunityDetail({
                 <span>
                   <small>Application Deadline</small>
                   <b>
-                    {o.deadline
-                      ? new Date(o.deadline + 'T00:00:00Z').toLocaleDateString('en', {
-                          month: 'long',
-                          day: 'numeric',
-                          year: 'numeric'
-                        })
-                      : 'Check official page'}
+                    {formatDeadlineDisplay(o.deadline, 'long', 'Check official page')}
                   </b>
                 </span>
               </div>
@@ -126,9 +135,9 @@ export default async function OpportunityDetail({
             <div className="detail-cta-row">
               <a
                 className="button button-primary"
-                href={o.url}
+                href={externalUrl}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
               >
                 Visit official opportunity <ArrowUpRight size={16} />
               </a>
@@ -165,18 +174,18 @@ export default async function OpportunityDetail({
             <span>Source</span>
             <b>{o.source || 'Curated'}</b>
           </div>
-          {o.is_community && (
+          {(o.is_community || contributorLabel) && (
             <div className="summary-line">
               <span>Attribution</span>
-              <b>Community Member</b>
+              <b>{contributorLabel || 'Community Member'}</b>
             </div>
           )}
 
           <a
             className="button button-secondary button-full"
-            href={o.url}
+            href={externalUrl}
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
           >
             Open source page <ArrowUpRight size={15} />
           </a>

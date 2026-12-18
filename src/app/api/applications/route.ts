@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getAuthUserId } from '@/lib/auth-helper';
 import { getAdminSupabase } from '@/lib/supabase';
-import { demoOpportunities } from '@/lib/demo-data';
+import { resolveOpportunitiesMap } from '@/lib/opportunity-lookup';
+import { dedupeByOpportunityId, normalizeDeadlineIso } from '@/lib/safe-fetch';
 import {
   APPLICATION_STATUSES,
   type ApplicationStatus,
@@ -70,16 +71,20 @@ export async function GET(req: NextRequest) {
   const rawApps = (data || []) as UserApplication[];
 
   // Fetch all opportunities in one batch if missing from jsonb
-  const enrichedApps = rawApps.map((app) => {
-    let opp = app.opportunity;
-    if (!opp) {
-      opp = demoOpportunities.find(d => d.id === app.opportunity_id) || null;
-    }
-    return {
-      ...app,
-      opportunity: opp,
-    };
-  });
+  const missingOppIds = rawApps
+    .filter((app) => !app.opportunity)
+    .map((app) => app.opportunity_id);
+  const oppMap = await resolveOpportunitiesMap(db, missingOppIds);
+
+  const enrichedApps = dedupeByOpportunityId(
+    rawApps.map((app) => {
+      const opp = app.opportunity || oppMap.get(app.opportunity_id) || null;
+      return {
+        ...app,
+        opportunity: opp,
+      };
+    }),
+  );
 
   // Filter by search query if provided
   let filteredApps = enrichedApps;
@@ -127,11 +132,8 @@ export async function POST(req: NextRequest) {
     // 1. Resolve Opportunity
     let opp: Opportunity | null = passedOpp || null;
     if (!opp) {
-      opp = demoOpportunities.find(d => d.id === oppId) || null;
-      if (!opp) {
-        const { data: dbOpp } = await db.from('opportunities').select('*').eq('id', oppId).maybeSingle();
-        if (dbOpp) opp = dbOpp as Opportunity;
-      }
+      const { data: dbOpp } = await db.from('opportunities').select('*').eq('id', oppId).maybeSingle();
+      if (dbOpp) opp = dbOpp as Opportunity;
     }
 
     // 2. Check for existing application
@@ -169,7 +171,7 @@ export async function POST(req: NextRequest) {
         applied_at: applied_at !== undefined ? applied_at : (nextStatus === 'Applied' && !existing.applied_at ? nowIso : existing.applied_at),
         activity_history: updatedHistory,
         opportunity: opp || existing.opportunity,
-        deadline: opp?.deadline ? `${opp.deadline}T23:59:59Z` : existing.deadline,
+        deadline: opp?.deadline ? (normalizeDeadlineIso(opp.deadline) ?? existing.deadline) : existing.deadline,
         updated_at: nowIso,
       };
 
@@ -204,7 +206,7 @@ export async function POST(req: NextRequest) {
       personal_notes: personal_notes || '',
       activity_history: newHistory,
       opportunity: opp,
-      deadline: opp?.deadline ? `${opp.deadline}T23:59:59Z` : null,
+      deadline: opp?.deadline ? normalizeDeadlineIso(opp.deadline) : null,
       created_at: nowIso,
       updated_at: nowIso,
     };

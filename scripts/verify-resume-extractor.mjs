@@ -275,7 +275,7 @@ await runTest('1e. pdf-parser exports parsePdf function', () =>
   checkFileContains('src/lib/pdf-parser.ts', /export.*parsePdf|parsePdf.*export/, 'parsePdf export'));
 
 await runTest('1f. resume-extractor uses Zod schema with personal info fields', () =>
-  checkFileContains('src/lib/ai/resume-extractor.ts', /name.*z\.string|email.*z\.string/, 'personal info schema'));
+  checkFileContains('src/lib/ai/resume-extractor.ts', /PersonalInfoSchema[\s\S]*?(?:name|email).*(?:z\.string|stringOrNull)/, 'personal info schema'));
 
 await runTest('1g. resume-extractor has Gemini primary provider', () =>
   checkFileContains('src/lib/ai/resume-extractor.ts', /gemini|GoogleGenerativeAI/, 'Gemini provider'));
@@ -370,7 +370,8 @@ await runHttpTest('3.3 Corrupted PDF rejected with 400 or 422', async () => {
   assert([400, 422, 500].includes(res.status), `Expected 4xx/5xx for corrupted PDF, got ${res.status}`);
   const body = await res.json();
   assert(body.error, 'Expected error field in body');
-  return `Status: ${res.status}, error: ${body.error?.slice(0, 60)}`;
+  const errorMsg = typeof body.error === 'string' ? body.error : (body.error?.message || JSON.stringify(body.error));
+  return `Status: ${res.status}, error: ${errorMsg.slice(0, 60)}`;
 });
 
 // 3.4 Empty PDF rejected or returns partial extraction

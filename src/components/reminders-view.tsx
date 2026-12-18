@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { dedupeByOpportunityId, dedupeOpportunities, normalizeDeadlineIso, safeReadJson, toExternalUrl } from '@/lib/safe-fetch';
 import {
   Bell,
   BellRing,
@@ -30,7 +31,6 @@ import {
   formatFriendlyDate,
 } from '@/lib/tracker-reminders';
 import { createClient } from '@/lib/supabase/client';
-import { demoOpportunities } from '@/lib/demo-data';
 
 interface ReminderWithOpportunity extends OpportunityReminder {
   opportunity: Opportunity;
@@ -69,16 +69,16 @@ export default function RemindersView() {
       const supabase = createClient();
       const { data: { user } } = await supabase.auth.getUser();
 
-      // Collect available opportunities from DB or demo data
+      // Collect available opportunities from DB
       const oppsMap = new Map<string, Opportunity>();
-      demoOpportunities.forEach(o => oppsMap.set(o.id, o));
 
       if (user) {
-        // Fetch saved and tracked opportunities to know titles/deadlines
-        const [savedRes, appsRes, oppsRes] = await Promise.all([
+        // Fetch saved, tracked, opportunities, and reminders in parallel (no waterfall)
+        const [savedRes, appsRes, oppsRes, apiRes] = await Promise.all([
           supabase.from('saved_opportunities').select('opportunity_id, opportunity').eq('user_id', user.id),
           supabase.from('user_applications').select('opportunity_id, opportunity').eq('user_id', user.id),
           supabase.from('opportunities').select('*').limit(100),
+          fetch('/api/reminders').catch(() => null),
         ]);
 
         if (oppsRes.data) {
@@ -95,14 +95,14 @@ export default function RemindersView() {
           });
         }
 
-        // Try fetching from /api/reminders first
+        let loadedReminders: ReminderWithOpportunity[] = [];
         let apiLoaded = false;
-        try {
-          const res = await fetch('/api/reminders');
-          if (res.ok) {
-            const json = await res.json();
+
+        if (apiRes && apiRes.ok) {
+          const json = await safeReadJson<{ reminders?: OpportunityReminder[]; data?: OpportunityReminder[] }>(apiRes);
+          if (json) {
             const items = (json.reminders || json.data || []) as OpportunityReminder[];
-            const hydrated: ReminderWithOpportunity[] = items.map(item => {
+            loadedReminders = items.map(item => {
               const opp = item.opportunity || oppsMap.get(item.opportunity_id) || {
                 id: item.opportunity_id,
                 title: 'Tracked Opportunity',
@@ -120,14 +120,11 @@ export default function RemindersView() {
               };
               return { ...item, opportunity: opp };
             });
-            setReminders(hydrated);
             apiLoaded = true;
           }
-        } catch {
-          apiLoaded = false;
         }
 
-        // Fallback to Supabase directly
+        // Fallback to Supabase directly only if API route failed
         if (!apiLoaded) {
           const { data: dbReminders, error: remErr } = await supabase
             .from('opportunity_reminders')
@@ -136,7 +133,7 @@ export default function RemindersView() {
             .order('reminder_datetime', { ascending: true });
 
           if (!remErr && dbReminders) {
-            const hydrated: ReminderWithOpportunity[] = dbReminders.map((item: OpportunityReminder) => {
+            loadedReminders = dbReminders.map((item: OpportunityReminder) => {
               const opp = oppsMap.get(item.opportunity_id) || {
                 id: item.opportunity_id,
                 title: 'Tracked Opportunity',
@@ -154,23 +151,65 @@ export default function RemindersView() {
               };
               return { ...item, opportunity: opp };
             });
-            setReminders(hydrated);
           }
         }
+
+        // Render fetched reminders immediately before any background auto-sync
+        const uniqueLoaded = dedupeByOpportunityId(loadedReminders);
+        setReminders(uniqueLoaded);
+        setTrackedOpps(dedupeOpportunities(Array.from(oppsMap.values())));
+        setLoading(false);
+
+        // Non-blocking batched auto-sync for tracked/saved opportunities with deadlines
+        const userTrackedOrSavedIds = new Set<string>([
+          ...((savedRes?.data || []).map((r: { opportunity_id: string }) => r.opportunity_id)),
+          ...((appsRes?.data || []).map((r: { opportunity_id: string }) => r.opportunity_id)),
+        ]);
+        const existingOppIds = new Set(uniqueLoaded.map(r => r.opportunity_id));
+        const missingOpps = Array.from(userTrackedOrSavedIds)
+          .map(id => oppsMap.get(id))
+          .filter((opp): opp is Opportunity => Boolean(opp?.deadline && !existingOppIds.has(opp.id)));
+
+        if (missingOpps.length > 0) {
+          const nowIso = new Date().toISOString();
+          const batchPayloads = missingOpps
+            .map(opp => {
+              const remDate = calculateReminderDate(opp.deadline!, '3_days');
+              if (!remDate) return null;
+              return {
+                user_id: user.id,
+                opportunity_id: opp.id,
+                reminder_type: '3_days' as const,
+                reminder_datetime: remDate,
+                is_enabled: true,
+                delivery_status: 'scheduled' as const,
+                updated_at: nowIso,
+              };
+            })
+            .filter((row): row is NonNullable<typeof row> => row !== null);
+
+          if (batchPayloads.length > 0) {
+            void supabase
+              .from('opportunity_reminders')
+              .insert(batchPayloads)
+              .select()
+              .then(({ data: insertedRows }) => {
+                if (Array.isArray(insertedRows) && insertedRows.length > 0) {
+                  const synced: ReminderWithOpportunity[] = [];
+                  for (const row of insertedRows) {
+                    const opp = oppsMap.get(String(row.opportunity_id));
+                    if (opp) {
+                      synced.push({ ...(row as OpportunityReminder), opportunity: opp });
+                    }
+                  }
+                  setReminders(prev => dedupeByOpportunityId([...prev, ...synced]));
+                }
+              });
+          }
+        }
+        return;
       } else {
-        // Demo reminders for preview when signed out
-        const defaultReminders: ReminderWithOpportunity[] = demoOpportunities.slice(0, 3).map((opp, idx) => ({
-          id: `demo-rem-${idx}`,
-          user_id: 'guest',
-          opportunity_id: opp.id,
-          opportunity: opp,
-          reminder_datetime: calculateReminderDate(opp.deadline || '2026-12-31', idx === 0 ? '3_days' : idx === 1 ? '7_days' : '1_day') || new Date().toISOString(),
-          reminder_type: idx === 0 ? '3_days' : idx === 1 ? '7_days' : '1_day',
-          is_enabled: true,
-          delivery_status: 'scheduled',
-          created_at: new Date().toISOString(),
-        }));
-        setReminders(defaultReminders);
+        setReminders([]);
       }
 
       setTrackedOpps(Array.from(oppsMap.values()));
@@ -185,6 +224,15 @@ export default function RemindersView() {
   useEffect(() => {
     void loadData();
   }, []);
+
+  useEffect(() => {
+    if (!modalOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModalOpen(false);
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [modalOpen]);
 
   // Show temporary success feedback
   function notify(msg: string) {
@@ -309,9 +357,9 @@ export default function RemindersView() {
             body: JSON.stringify(newRecord),
           });
           if (res.ok) {
-            const data = await res.json();
-            const savedItem = (data.reminder || data.data || { ...newRecord, id: `rem-${Date.now()}` }) as OpportunityReminder;
-            setReminders(prev => [{ ...savedItem, opportunity: opp }, ...prev]);
+            const data = await safeReadJson<{ reminder?: OpportunityReminder; data?: OpportunityReminder }>(res);
+            const savedItem = (data?.reminder || data?.data || { ...newRecord, id: `rem-${Date.now()}` }) as OpportunityReminder;
+            setReminders(prev => dedupeByOpportunityId([{ ...savedItem, opportunity: opp }, ...prev.filter(r => r.opportunity_id !== opp.id)]));
             apiDone = true;
           }
         } catch {
@@ -319,22 +367,41 @@ export default function RemindersView() {
         }
 
         if (!apiDone) {
-          const { data, error } = await supabase
+          const { data: existingRow } = await supabase
             .from('opportunity_reminders')
-            .upsert(
-              {
-                ...newRecord,
-                user_id: user.id,
-                updated_at: new Date().toISOString(),
-              },
-              { onConflict: 'user_id,opportunity_id,reminder_type' }
-            )
-            .select()
-            .single();
+            .select('id')
+            .eq('user_id', user.id)
+            .eq('opportunity_id', opp.id)
+            .limit(1)
+            .maybeSingle();
+
+          const payload = {
+            ...newRecord,
+            user_id: user.id,
+            updated_at: new Date().toISOString(),
+          };
+
+          const { data, error } = existingRow?.id
+            ? await supabase
+                .from('opportunity_reminders')
+                .update(payload)
+                .eq('id', existingRow.id)
+                .select()
+                .single()
+            : await supabase
+                .from('opportunity_reminders')
+                .insert(payload)
+                .select()
+                .single();
 
           if (error) throw error;
           if (data) {
-            setReminders(prev => [{ ...(data as OpportunityReminder), opportunity: opp }, ...prev.filter(r => r.id !== data.id)]);
+            setReminders(prev =>
+              dedupeByOpportunityId([
+                { ...(data as OpportunityReminder), opportunity: opp },
+                ...prev.filter(r => r.id !== data.id && r.opportunity_id !== opp.id),
+              ])
+            );
           }
         }
       } else {
@@ -361,6 +428,7 @@ export default function RemindersView() {
 
   // Quick 1-click preset generator for all tracked opps with deadlines
   async function generateDefaultReminders() {
+    if (loading) return;
     const oppsWithDeadlines = trackedOpps.filter(o => o.deadline);
     if (oppsWithDeadlines.length === 0) {
       setErrorMsg('No opportunities with deadlines found. Save or track opportunities first.');
@@ -372,42 +440,77 @@ export default function RemindersView() {
       const supabase = createClient();
       const { data: { user } } = await supabase.auth.getUser();
 
-      const created: ReminderWithOpportunity[] = [];
-      for (const opp of oppsWithDeadlines) {
-        // Create 3 days before reminder if not already existing
-        const exists = reminders.some(r => r.opportunity_id === opp.id && r.reminder_type === '3_days');
-        if (!exists && opp.deadline) {
-          const remDate = calculateReminderDate(opp.deadline, '3_days');
-          if (remDate) {
-            const item: OpportunityReminder = {
-              id: `rem-gen-${opp.id}-3d`,
+      const existingOppIds = new Set(reminders.map(r => r.opportunity_id));
+      const nowIso = new Date().toISOString();
+      const batchPayloads = oppsWithDeadlines
+        .filter(opp => opp.deadline && !existingOppIds.has(opp.id))
+        .map(opp => {
+          const remDate = calculateReminderDate(opp.deadline!, '3_days');
+          if (!remDate) return null;
+          return {
+            opp,
+            row: {
               user_id: user?.id || 'guest',
               opportunity_id: opp.id,
               reminder_datetime: remDate,
-              reminder_type: '3_days',
+              reminder_type: '3_days' as const,
               is_enabled: true,
-              delivery_status: 'scheduled',
-              created_at: new Date().toISOString(),
-            };
-            if (user) {
-              await supabase.from('opportunity_reminders').upsert({
-                ...item,
-                user_id: user.id,
-              }, { onConflict: 'user_id,opportunity_id,reminder_type' });
+              delivery_status: 'scheduled' as const,
+              updated_at: nowIso,
+            },
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null);
+
+      const created: ReminderWithOpportunity[] = [];
+      if (batchPayloads.length > 0) {
+        if (user) {
+          const { data: existingDbRows } = await supabase
+            .from('opportunity_reminders')
+            .select('opportunity_id')
+            .eq('user_id', user.id);
+          const dbOppIds = new Set((existingDbRows || []).map(r => String(r.opportunity_id)));
+          const toInsert = batchPayloads.filter(b => !dbOppIds.has(b.row.opportunity_id));
+
+          if (toInsert.length > 0) {
+            const { data: insertedRows, error: batchErr } = await supabase
+              .from('opportunity_reminders')
+              .insert(toInsert.map(b => b.row))
+              .select();
+            if (batchErr) throw batchErr;
+            for (const row of insertedRows || []) {
+              const matched = toInsert.find(b => b.row.opportunity_id === row.opportunity_id);
+              if (matched) {
+                created.push({ ...(row as OpportunityReminder), opportunity: matched.opp });
+              }
             }
-            created.push({ ...item, opportunity: opp });
+          }
+        } else {
+          for (const b of batchPayloads) {
+            created.push({
+              ...b.row,
+              id: crypto.randomUUID(),
+              created_at: nowIso,
+              opportunity: b.opp,
+            });
           }
         }
       }
 
       if (created.length > 0) {
-        setReminders(prev => [...created, ...prev]);
+        setReminders(prev => dedupeByOpportunityId([...created, ...prev]));
         notify(`Created ${created.length} smart deadline reminders`);
       } else {
-        notify('All upcoming opportunities already have active reminders.');
+        notify('All tracked opportunities already have reminders!');
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to generate reminders');
+      const msg =
+        err instanceof Error
+          ? err.message
+          : err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Failed to generate reminders';
+      setErrorMsg(msg);
     } finally {
       setLoading(false);
     }
@@ -450,6 +553,18 @@ export default function RemindersView() {
         upcoming.push(r);
       }
     });
+
+    const sortByDeadline = (a: ReminderWithOpportunity, b: ReminderWithOpportunity) => {
+      const da = normalizeDeadlineIso(a.opportunity?.deadline) || a.reminder_datetime || '9999-12-31T23:59:59.999Z';
+      const db = normalizeDeadlineIso(b.opportunity?.deadline) || b.reminder_datetime || '9999-12-31T23:59:59.999Z';
+      return da.localeCompare(db);
+    };
+
+    overdue.sort(sortByDeadline);
+    today.sort(sortByDeadline);
+    thisWeek.sort(sortByDeadline);
+    upcoming.sort(sortByDeadline);
+    completed.sort(sortByDeadline);
 
     return { overdue, today, thisWeek, upcoming, completed };
   }, [reminders, searchQuery]);
@@ -551,7 +666,16 @@ export default function RemindersView() {
       >
         {/* Overdue Card */}
         <div
+          role="button"
+          tabIndex={0}
+          aria-pressed={filterSection === 'overdue'}
           onClick={() => setFilterSection(filterSection === 'overdue' ? 'all' : 'overdue')}
+          onKeyDown={e => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setFilterSection(filterSection === 'overdue' ? 'all' : 'overdue');
+            }
+          }}
           style={{
             background: '#fff',
             border: filterSection === 'overdue' ? '2px solid #EF4444' : '1px solid #E1E8E4',
@@ -567,17 +691,26 @@ export default function RemindersView() {
               <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#EF4444' }} />
               OVERDUE
             </span>
-            <AlertTriangle size={16} style={{ color: '#EF4444' }} />
+            <AlertTriangle size={16} style={{ color: '#EF4444' }} aria-hidden="true" />
           </div>
           <b style={{ fontSize: 26, fontFamily: 'Manrope, sans-serif', color: '#11221C', display: 'block', marginTop: 8 }}>
             {categorized.overdue.length}
           </b>
-          <span style={{ fontSize: 10, color: '#788A83' }}>Deadline has passed</span>
+          <span style={{ fontSize: 10, color: '#52665E' }}>Deadline has passed</span>
         </div>
 
         {/* Today's Card */}
         <div
+          role="button"
+          tabIndex={0}
+          aria-pressed={filterSection === 'today'}
           onClick={() => setFilterSection(filterSection === 'today' ? 'all' : 'today')}
+          onKeyDown={e => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setFilterSection(filterSection === 'today' ? 'all' : 'today');
+            }
+          }}
           style={{
             background: '#fff',
             border: filterSection === 'today' ? '2px solid #EA580C' : '1px solid #E1E8E4',
@@ -593,17 +726,26 @@ export default function RemindersView() {
               <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#EA580C' }} />
               TODAY
             </span>
-            <BellRing size={16} style={{ color: '#EA580C' }} />
+            <BellRing size={16} style={{ color: '#EA580C' }} aria-hidden="true" />
           </div>
           <b style={{ fontSize: 26, fontFamily: 'Manrope, sans-serif', color: '#11221C', display: 'block', marginTop: 8 }}>
             {categorized.today.length}
           </b>
-          <span style={{ fontSize: 10, color: '#788A83' }}>Expiring within 24 hours</span>
+          <span style={{ fontSize: 10, color: '#52665E' }}>Expiring within 24 hours</span>
         </div>
 
         {/* This Week Card */}
         <div
+          role="button"
+          tabIndex={0}
+          aria-pressed={filterSection === 'week'}
           onClick={() => setFilterSection(filterSection === 'week' ? 'all' : 'week')}
+          onKeyDown={e => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setFilterSection(filterSection === 'week' ? 'all' : 'week');
+            }
+          }}
           style={{
             background: '#fff',
             border: filterSection === 'week' ? '2px solid #D97706' : '1px solid #E1E8E4',
@@ -619,17 +761,26 @@ export default function RemindersView() {
               <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#F59E0B' }} />
               THIS WEEK
             </span>
-            <Clock size={16} style={{ color: '#D97706' }} />
+            <Clock size={16} style={{ color: '#D97706' }} aria-hidden="true" />
           </div>
           <b style={{ fontSize: 26, fontFamily: 'Manrope, sans-serif', color: '#11221C', display: 'block', marginTop: 8 }}>
             {categorized.thisWeek.length}
           </b>
-          <span style={{ fontSize: 10, color: '#788A83' }}>3 to 7 days remaining</span>
+          <span style={{ fontSize: 10, color: '#52665E' }}>3 to 7 days remaining</span>
         </div>
 
         {/* Upcoming Card */}
         <div
+          role="button"
+          tabIndex={0}
+          aria-pressed={filterSection === 'upcoming'}
           onClick={() => setFilterSection(filterSection === 'upcoming' ? 'all' : 'upcoming')}
+          onKeyDown={e => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setFilterSection(filterSection === 'upcoming' ? 'all' : 'upcoming');
+            }
+          }}
           style={{
             background: '#fff',
             border: filterSection === 'upcoming' ? '2px solid #10B981' : '1px solid #E1E8E4',
@@ -645,17 +796,26 @@ export default function RemindersView() {
               <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10B981' }} />
               UPCOMING
             </span>
-            <CalendarDays size={16} style={{ color: '#10B981' }} />
+            <CalendarDays size={16} style={{ color: '#0E7A4D' }} aria-hidden="true" />
           </div>
           <b style={{ fontSize: 26, fontFamily: 'Manrope, sans-serif', color: '#11221C', display: 'block', marginTop: 8 }}>
             {categorized.upcoming.length}
           </b>
-          <span style={{ fontSize: 10, color: '#788A83' }}>More than 7 days left</span>
+          <span style={{ fontSize: 10, color: '#52665E' }}>More than 7 days left</span>
         </div>
 
         {/* Completed / Paused */}
         <div
+          role="button"
+          tabIndex={0}
+          aria-pressed={filterSection === 'completed'}
           onClick={() => setFilterSection(filterSection === 'completed' ? 'all' : 'completed')}
+          onKeyDown={e => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setFilterSection(filterSection === 'completed' ? 'all' : 'completed');
+            }
+          }}
           style={{
             background: '#fff',
             border: filterSection === 'completed' ? '2px solid #6B7280' : '1px solid #E1E8E4',
@@ -671,12 +831,12 @@ export default function RemindersView() {
               <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#9CA3AF' }} />
               COMPLETED
             </span>
-            <CheckCircle2 size={16} style={{ color: '#6B7280' }} />
+            <CheckCircle2 size={16} style={{ color: '#6B7280' }} aria-hidden="true" />
           </div>
           <b style={{ fontSize: 26, fontFamily: 'Manrope, sans-serif', color: '#11221C', display: 'block', marginTop: 8 }}>
             {categorized.completed.length}
           </b>
-          <span style={{ fontSize: 10, color: '#788A83' }}>Past or paused alerts</span>
+          <span style={{ fontSize: 10, color: '#52665E' }}>Past or paused alerts</span>
         </div>
       </div>
 
@@ -693,7 +853,8 @@ export default function RemindersView() {
           {searchQuery && (
             <button
               onClick={() => setSearchQuery('')}
-              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#788A83' }}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#52665E' }}
+aria-label="Clear search"
             >
               <X size={14} />
             </button>
@@ -985,6 +1146,7 @@ export default function RemindersView() {
               <button
                 onClick={() => setModalOpen(false)}
                 className="icon-button"
+                aria-label="Close modal"
                 style={{ width: 32, height: 32, borderRadius: 8, background: '#F1F5F3' }}
               >
                 <X size={16} />
@@ -1192,7 +1354,7 @@ function ReminderCard({
           <span className="soft-tag" style={{ fontSize: 9, padding: '3px 7px' }}>
             {o?.category || 'Opportunity'}
           </span>
-          <span style={{ fontSize: 10, color: '#788A83' }}>{o?.organization}</span>
+          <span style={{ fontSize: 10, color: '#52665E' }}>{o?.organization}</span>
         </div>
 
         <h4 style={{ margin: '0 0 6px', fontSize: 14, fontFamily: 'Manrope, sans-serif' }}>
@@ -1260,9 +1422,9 @@ function ReminderCard({
         {/* Open official link */}
         {o?.url && (
           <a
-            href={o.url}
+            href={toExternalUrl(o.url)}
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             aria-label="Open official opportunity"
             style={{
               width: 32,

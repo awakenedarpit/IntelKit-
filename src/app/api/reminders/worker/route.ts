@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminSupabase } from '@/lib/supabase';
-import { demoOpportunities } from '@/lib/demo-data';
+import { formatDeadlineDisplay, normalizeDeadlineIso } from '@/lib/safe-fetch';
+import { buildUnsubscribeUrl } from '@/lib/unsubscribe-token';
 import type { Opportunity } from '@/lib/types';
 
 function isAuthorizedCron(req: NextRequest): boolean {
@@ -38,9 +39,27 @@ async function handleWorker(req: NextRequest) {
   }
 
   const nowIso = new Date().toISOString();
+  const origin = req.nextUrl.origin;
+  const unsubscribedCache = new Map<string, boolean>();
   let notificationsCreated = 0;
   let skippedDuplicates = 0;
+  let skippedUnsubscribed = 0;
   let processedReminders = 0;
+
+  async function isUserUnsubscribed(userId: string): Promise<boolean> {
+    if (unsubscribedCache.has(userId)) {
+      return unsubscribedCache.get(userId) || false;
+    }
+    try {
+      const { data } = await db!.auth.admin.getUserById(userId);
+      const unsub = data?.user?.user_metadata?.email_notifications_enabled === false;
+      unsubscribedCache.set(userId, unsub);
+      return unsub;
+    } catch {
+      unsubscribedCache.set(userId, false);
+      return false;
+    }
+  }
 
   try {
     // 1. Fetch due reminders (reminder_datetime <= now and is_enabled = true and pending/scheduled)
@@ -60,6 +79,11 @@ async function handleWorker(req: NextRequest) {
       for (const reminder of dueReminders) {
         processedReminders += 1;
 
+        if (await isUserUnsubscribed(reminder.user_id)) {
+          skippedUnsubscribed += 1;
+          continue;
+        }
+
         // Check deduplication in notification_history for this reminder_id
         const { data: existingNotification } = await db
           .from('notification_history')
@@ -78,21 +102,18 @@ async function handleWorker(req: NextRequest) {
         }
 
         // Resolve opportunity details
-        let opp: Opportunity | undefined = demoOpportunities.find(d => d.id === reminder.opportunity_id);
-        if (!opp) {
-          const { data: oppData } = await db
-            .from('opportunities')
-            .select('*')
-            .eq('id', reminder.opportunity_id)
-            .maybeSingle();
-          if (oppData) opp = oppData as Opportunity;
-        }
+        let opp: Opportunity | undefined;
+        const { data: oppData } = await db
+          .from('opportunities')
+          .select('*')
+          .eq('id', reminder.opportunity_id)
+          .maybeSingle();
+        if (oppData) opp = oppData as Opportunity;
 
         const oppTitle = opp?.title || 'Tracked Opportunity';
         const oppOrg = opp?.organization ? ` (${opp.organization})` : '';
-        const deadlineStr = opp?.deadline
-          ? ` Deadline: ${new Date(opp.deadline + 'T00:00:00Z').toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric' })}.`
-          : '';
+        const formattedDeadline = opp?.deadline ? formatDeadlineDisplay(opp.deadline, 'short', '') : '';
+        const deadlineStr = formattedDeadline ? ` Deadline: ${formattedDeadline}.` : '';
 
         let reminderLabel = 'Reminder';
         if (reminder.reminder_type === '7_days') reminderLabel = '7-Day Deadline Notice';
@@ -100,8 +121,9 @@ async function handleWorker(req: NextRequest) {
         else if (reminder.reminder_type === '1_day') reminderLabel = 'Final 24-Hour Notice';
         else if (reminder.reminder_type === 'deadline_day') reminderLabel = 'Deadline Today!';
 
+        const unsubscribeUrl = buildUnsubscribeUrl(reminder.user_id, origin);
         const title = `${reminderLabel}: ${oppTitle}`;
-        const message = `Application deadline for ${oppTitle}${oppOrg} is approaching.${deadlineStr} Complete and submit your application now.`;
+        const message = `Application deadline for ${oppTitle}${oppOrg} is approaching.${deadlineStr} Complete and submit your application now. Unsubscribe from reminders: ${unsubscribeUrl}`;
 
         // Insert notification
         const { error: notifError } = await db.from('notification_history').insert({
@@ -136,18 +158,21 @@ async function handleWorker(req: NextRequest) {
 
     if (upcomingApps && upcomingApps.length > 0) {
       for (const app of upcomingApps) {
-        let opp: Opportunity | undefined = demoOpportunities.find(d => d.id === app.opportunity_id);
-        if (!opp) {
-          const { data: oppData } = await db
-            .from('opportunities')
-            .select('*')
-            .eq('id', app.opportunity_id)
-            .maybeSingle();
-          if (oppData) opp = oppData as Opportunity;
+        if (await isUserUnsubscribed(app.user_id)) {
+          skippedUnsubscribed += 1;
+          continue;
         }
+        let opp: Opportunity | undefined;
+        const { data: oppData } = await db
+          .from('opportunities')
+          .select('*')
+          .eq('id', app.opportunity_id)
+          .maybeSingle();
+        if (oppData) opp = oppData as Opportunity;
 
-        if (opp?.deadline) {
-          const deadlineDate = new Date(opp.deadline + 'T23:59:59Z');
+        const normalizedDeadline = normalizeDeadlineIso(opp?.deadline);
+        if (opp && normalizedDeadline) {
+          const deadlineDate = new Date(normalizedDeadline);
           const diffDays = Math.ceil((deadlineDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
 
           if (diffDays >= 0 && diffDays <= 2) {
@@ -162,10 +187,11 @@ async function handleWorker(req: NextRequest) {
               .maybeSingle();
 
             if (!recentNotif) {
+              const unsubscribeUrl = buildUnsubscribeUrl(app.user_id, origin);
               const title = diffDays === 0
                 ? `Deadline Today: ${opp.title}`
                 : `Deadline in ${diffDays} day${diffDays > 1 ? 's' : ''}: ${opp.title}`;
-              const message = `Your tracked application for ${opp.title} (${opp.organization}) is due ${diffDays === 0 ? 'today' : `in ${diffDays} day(s)`}. Current status: ${app.application_status}.`;
+              const message = `Your tracked application for ${opp.title} (${opp.organization}) is due ${diffDays === 0 ? 'today' : `in ${diffDays} day(s)`}. Current status: ${app.application_status}. Unsubscribe from reminders: ${unsubscribeUrl}`;
 
               const { error: appNotifErr } = await db.from('notification_history').insert({
                 id: crypto.randomUUID(),
@@ -192,6 +218,7 @@ async function handleWorker(req: NextRequest) {
       processedReminders,
       notificationsCreated,
       skippedDuplicates,
+      skippedUnsubscribed,
       timestamp: nowIso,
     });
   } catch (error) {

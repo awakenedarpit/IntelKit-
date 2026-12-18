@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { dedupeByOpportunityId, safeReadJson, toExternalUrl } from '@/lib/safe-fetch';
 import {
   BriefcaseBusiness,
   Calendar,
@@ -25,6 +26,7 @@ import {
   Bell,
   ArrowUpRight,
   RefreshCw,
+  Download,
 } from 'lucide-react';
 import type { Opportunity } from '@/lib/types';
 import {
@@ -40,7 +42,6 @@ import {
   formatFriendlyDate,
 } from '@/lib/tracker-reminders';
 import { createClient } from '@/lib/supabase/client';
-import { demoOpportunities } from '@/lib/demo-data';
 
 export interface AppTrackerItem {
   id: string;
@@ -62,6 +63,7 @@ type ViewMode = 'kanban' | 'list' | 'calendar';
 export default function ApplicationTracker() {
   const [items, setItems] = useState<AppTrackerItem[]>([]);
   const [savedPool, setSavedPool] = useState<{ opportunity_id: string; opportunity: Opportunity }[]>([]);
+  const [catalogOpps, setCatalogOpps] = useState<Opportunity[]>([]);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState('');
   const [successToast, setSuccessToast] = useState('');
@@ -101,7 +103,6 @@ export default function ApplicationTracker() {
       const { data: { user } } = await supabase.auth.getUser();
 
       const oppsMap = new Map<string, Opportunity>();
-      demoOpportunities.forEach(o => oppsMap.set(o.id, o));
 
       if (user) {
         // Fetch saved pool for the "Add from saved" option
@@ -110,7 +111,11 @@ export default function ApplicationTracker() {
           supabase.from('opportunities').select('*').limit(150),
         ]);
 
-        if (oppsRes.data) oppsRes.data.forEach((o: Opportunity) => oppsMap.set(o.id, o));
+        if (oppsRes.data) {
+          const dbOpps = oppsRes.data as Opportunity[];
+          dbOpps.forEach((o: Opportunity) => oppsMap.set(o.id, o));
+          setCatalogOpps(dbOpps);
+        }
         if (savedRes.data) {
           savedRes.data.forEach((r: { opportunity_id: string; opportunity: Opportunity }) => {
             if (r.opportunity) oppsMap.set(r.opportunity_id, r.opportunity);
@@ -123,7 +128,8 @@ export default function ApplicationTracker() {
         try {
           const res = await fetch('/api/applications');
           if (res.ok) {
-            const json = await res.json();
+            const json = await safeReadJson<{ applications?: Record<string, unknown>[]; data?: Record<string, unknown>[] }>(res);
+            if (!json) throw new Error('Invalid JSON response');
             const list = (json.applications || json.data || []) as Record<string, unknown>[];
             const formatted: AppTrackerItem[] = list.map(raw => {
               const oppId = String(raw.opportunity_id || '');
@@ -156,7 +162,7 @@ export default function ApplicationTracker() {
                 updated_at: String(raw.updated_at || new Date().toISOString()),
               };
             });
-            setItems(formatted);
+            setItems(dedupeByOpportunityId(formatted));
             apiLoaded = true;
           }
         } catch {
@@ -226,87 +232,11 @@ export default function ApplicationTracker() {
                 updated_at: String(raw.updated_at || new Date().toISOString()),
               };
             });
-            setItems(formatted);
+            setItems(dedupeByOpportunityId(formatted));
           }
         }
       } else {
-        // Guest Demo Data: high quality starter applications covering varied stages
-        const starter: AppTrackerItem[] = [
-          {
-            id: 'demo-app-1',
-            user_id: 'guest',
-            opportunity_id: demoOpportunities[0].id,
-            opportunity: demoOpportunities[0],
-            application_status: 'Preparing',
-            applied_at: null,
-            deadline: demoOpportunities[0].deadline,
-            personal_notes: 'Drafting proposal for open source mentoring organizations. Need to review past issues and community guidelines.',
-            activity_history: [
-              {
-                id: 'act-1-1',
-                action: 'Opportunity Saved',
-                description: 'Discovered in IntelKit Signal Desk',
-                details: 'Discovered in IntelKit Signal Desk',
-                timestamp: new Date(Date.now() - 4 * 86400000).toISOString(),
-              },
-              {
-                id: 'act-1-2',
-                action: 'Moved to Preparing',
-                description: 'Began drafting project proposal',
-                details: 'Began drafting project proposal',
-                timestamp: new Date(Date.now() - 2 * 86400000).toISOString(),
-              },
-            ],
-            created_at: new Date(Date.now() - 4 * 86400000).toISOString(),
-            updated_at: new Date(Date.now() - 2 * 86400000).toISOString(),
-            fit_score: 88,
-          },
-          {
-            id: 'demo-app-2',
-            user_id: 'guest',
-            opportunity_id: demoOpportunities[1].id,
-            opportunity: demoOpportunities[1],
-            application_status: 'Applied',
-            applied_at: '2026-10-25',
-            deadline: demoOpportunities[1].deadline,
-            personal_notes: 'Team submitted prototype for rural logistics problem statement. Awaiting evaluation round.',
-            activity_history: [
-              {
-                id: 'act-2-1',
-                action: 'Application Submitted',
-                description: 'Uploaded solution deck and registration details',
-                details: 'Uploaded solution deck and registration details',
-                timestamp: '2026-10-25T14:30:00Z',
-              },
-            ],
-            created_at: '2026-10-20T10:00:00Z',
-            updated_at: '2026-10-25T14:30:00Z',
-            fit_score: 92,
-          },
-          {
-            id: 'demo-app-3',
-            user_id: 'guest',
-            opportunity_id: demoOpportunities[2].id,
-            opportunity: demoOpportunities[2],
-            application_status: 'Shortlisted',
-            applied_at: '2026-11-02',
-            deadline: demoOpportunities[2].deadline,
-            personal_notes: 'Pitch deck accepted for semifinals! Pitch coaching scheduled for next Tuesday.',
-            activity_history: [
-              {
-                id: 'act-3-1',
-                action: 'Shortlisted for Semifinals',
-                description: 'Invited to regional presentation round',
-                details: 'Invited to regional presentation round',
-                timestamp: new Date(Date.now() - 1 * 86400000).toISOString(),
-              },
-            ],
-            created_at: '2026-10-15T09:00:00Z',
-            updated_at: new Date(Date.now() - 1 * 86400000).toISOString(),
-            fit_score: 85,
-          },
-        ];
-        setItems(starter);
+        setItems([]);
       }
     } catch (err) {
       console.error(err);
@@ -584,7 +514,7 @@ export default function ApplicationTracker() {
       updated_at: nowIso,
     };
 
-    setItems(prev => [newApp, ...prev]);
+    setItems(prev => dedupeByOpportunityId([newApp, ...prev]));
     setAddingModalOpen(false);
     showToast(`Added ${opp.title} to tracker`);
 
@@ -607,9 +537,9 @@ export default function ApplicationTracker() {
             }),
           });
           if (res.ok) {
-            const data = await res.json();
-            if (data.application) {
-              setItems(prev => prev.map(item => (item.id === newApp.id ? { ...item, id: data.application.id } : item)));
+            const data = await safeReadJson<{ application?: { id?: string } }>(res);
+            if (data?.application?.id) {
+              setItems(prev => prev.map(item => (item.id === newApp.id ? { ...item, id: data.application!.id! } : item)));
             }
             apiDone = true;
           }
@@ -814,8 +744,45 @@ export default function ApplicationTracker() {
             </button>
           </div>
 
+          <button
+            type="button"
+            className="button button-secondary"
+            disabled={filteredItems.length === 0}
+            onClick={() => {
+              const escapeCsvCell = (raw: string | null | undefined): string => {
+                const str = String(raw ?? '');
+                const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+                return `"${safe.replace(/"/g, '""')}"`;
+              };
+              const headers = ['Title', 'Organization', 'Status', 'Deadline', 'Applied At', 'URL', 'Notes'];
+              const rows = filteredItems.map((item) => [
+                escapeCsvCell(item.opportunity?.title),
+                escapeCsvCell(item.opportunity?.organization),
+                escapeCsvCell(item.application_status),
+                escapeCsvCell(item.deadline || item.opportunity?.deadline || ''),
+                escapeCsvCell(item.applied_at || ''),
+                escapeCsvCell(item.opportunity?.url || ''),
+                escapeCsvCell(item.personal_notes || ''),
+              ].join(','));
+              const csvContent = [headers.join(','), ...rows].join('\r\n');
+              const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement('a');
+              link.href = url;
+              link.download = `intelkit-applications-${new Date().toISOString().slice(0, 10)}.csv`;
+              document.body.appendChild(link);
+              link.click();
+              document.body.removeChild(link);
+              URL.revokeObjectURL(url);
+              showToast(`Exported ${filteredItems.length} application${filteredItems.length === 1 ? '' : 's'} to CSV`);
+            }}
+            aria-label="Export filtered applications to CSV"
+          >
+            <Download size={15} aria-hidden="true" /> Export CSV
+          </button>
+
           <button className="button button-primary" onClick={() => setAddingModalOpen(true)}>
-            <Plus size={16} /> Add Opportunity
+            <Plus size={16} aria-hidden="true" /> Add Opportunity
           </button>
         </div>
       </div>
@@ -881,7 +848,16 @@ export default function ApplicationTracker() {
       >
         {/* Total Metric Card */}
         <div
+          role="button"
+          tabIndex={0}
+          aria-pressed={selectedStageFilter === 'All'}
           onClick={() => setSelectedStageFilter('All')}
+          onKeyDown={e => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setSelectedStageFilter('All');
+            }
+          }}
           style={{
             background: '#fff',
             border: selectedStageFilter === 'All' ? '2px solid #063D2E' : '1px solid #E1E8E4',
@@ -894,12 +870,12 @@ export default function ApplicationTracker() {
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <span style={{ fontSize: 10, fontWeight: 700, color: '#5E736A' }}>TOTAL</span>
-            <Layers size={14} style={{ color: '#063D2E' }} />
+            <Layers size={14} style={{ color: '#063D2E' }} aria-hidden="true" />
           </div>
           <b style={{ fontSize: 20, fontFamily: 'Manrope, sans-serif', color: '#11221C', display: 'block', marginTop: 4 }}>
             {metricCounts.Total}
           </b>
-          <span style={{ fontSize: 9, color: '#788A83' }}>All tracked</span>
+          <span style={{ fontSize: 9, color: '#52665E' }}>All tracked</span>
         </div>
 
         {/* 8 Stage Cards */}
@@ -909,7 +885,16 @@ export default function ApplicationTracker() {
           return (
             <div
               key={stage}
+              role="button"
+              tabIndex={0}
+              aria-pressed={isSelected}
               onClick={() => setSelectedStageFilter(isSelected ? 'All' : stage)}
+              onKeyDown={e => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setSelectedStageFilter(isSelected ? 'All' : stage);
+                }
+              }}
               style={{
                 background: '#fff',
                 border: isSelected ? `2px solid ${cfg.dotColor}` : '1px solid #E1E8E4',
@@ -929,7 +914,7 @@ export default function ApplicationTracker() {
               <b style={{ fontSize: 20, fontFamily: 'Manrope, sans-serif', color: '#11221C', display: 'block', marginTop: 4 }}>
                 {metricCounts[stage]}
               </b>
-              <span style={{ fontSize: 9, color: '#788A83', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', display: 'block' }}>
+              <span style={{ fontSize: 9, color: '#52665E', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', display: 'block' }}>
                 {stage === 'Under Review' ? 'Reviewing' : stage}
               </span>
             </div>
@@ -951,7 +936,7 @@ export default function ApplicationTracker() {
           {searchQuery && (
             <button
               onClick={() => setSearchQuery('')}
-              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#788A83' }}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#52665E' }}
             >
               <X size={14} />
             </button>
@@ -960,7 +945,7 @@ export default function ApplicationTracker() {
 
         {/* Category Filter */}
         <div className="filter-control">
-          <span style={{ fontSize: 10, color: '#788A83' }}>Category:</span>
+          <span style={{ fontSize: 10, color: '#52665E' }}>Category:</span>
           <select value={selectedCategory} onChange={e => setSelectedCategory(e.target.value)}>
             {categoriesList.map(c => (
               <option key={c} value={c}>
@@ -972,7 +957,7 @@ export default function ApplicationTracker() {
 
         {/* Stage Filter */}
         <div className="filter-control">
-          <span style={{ fontSize: 10, color: '#788A83' }}>Status:</span>
+          <span style={{ fontSize: 10, color: '#52665E' }}>Status:</span>
           <select value={selectedStageFilter} onChange={e => setSelectedStageFilter(e.target.value)}>
             <option value="All">All Stages ({items.length})</option>
             {TRACKER_STAGES.map(s => (
@@ -985,7 +970,7 @@ export default function ApplicationTracker() {
 
         {/* Sort */}
         <div className="filter-control">
-          <span style={{ fontSize: 10, color: '#788A83' }}>Sort:</span>
+          <span style={{ fontSize: 10, color: '#52665E' }}>Sort:</span>
           <select value={sortBy} onChange={e => setSortBy(e.target.value as typeof sortBy)}>
             <option value="deadline_asc">Deadline (Soonest)</option>
             <option value="deadline_desc">Deadline (Latest)</option>
@@ -1108,7 +1093,7 @@ export default function ApplicationTracker() {
                             textAlign: 'center',
                             border: '1px dashed #D5E0D9',
                             borderRadius: 10,
-                            color: '#788A83',
+                            color: '#52665E',
                             fontSize: 11,
                           }}
                         >
@@ -1121,6 +1106,9 @@ export default function ApplicationTracker() {
                             <div
                               key={item.id}
                               draggable
+                              role="button"
+                              tabIndex={0}
+                              aria-label={`Open ${item.opportunity?.title ?? 'application'} details`}
                               onDragStart={e => {
                                 e.dataTransfer.setData('text/plain', item.id);
                                 setDraggingAppId(item.id);
@@ -1130,6 +1118,12 @@ export default function ApplicationTracker() {
                                 setDragOverStage(null);
                               }}
                               onClick={() => setSelectedApp(item)}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setSelectedApp(item);
+                                }
+                              }}
                               style={{
                                 background: '#fff',
                                 border: '1px solid #E1E8E4',
@@ -1142,7 +1136,7 @@ export default function ApplicationTracker() {
                               }}
                             >
                               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-                                <small style={{ fontSize: 9, color: '#788A83', fontWeight: 600 }}>
+                                <small style={{ fontSize: 9, color: '#52665E', fontWeight: 600 }}>
                                   {item.opportunity?.organization}
                                 </small>
                                 <span
@@ -1209,7 +1203,7 @@ export default function ApplicationTracker() {
                                 }}
                                 onClick={e => e.stopPropagation()}
                               >
-                                <span style={{ color: '#788A83', display: 'flex', alignItems: 'center', gap: 4 }}>
+                                <span style={{ color: '#52665E', display: 'flex', alignItems: 'center', gap: 4 }}>
                                   <CalendarDays size={12} />
                                   {formatFriendlyDate(item.deadline)}
                                 </span>
@@ -1274,19 +1268,27 @@ export default function ApplicationTracker() {
                     return (
                       <tr
                         key={item.id}
+                        tabIndex={0}
+                        aria-label={`Open ${item.opportunity?.title ?? 'application'} details`}
                         style={{
                           borderBottom: '1px solid #F1F5F3',
                           transition: 'background 0.15s',
                           cursor: 'pointer',
                         }}
                         onClick={() => setSelectedApp(item)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedApp(item);
+                          }
+                        }}
                       >
                         {/* Opportunity & Org */}
                         <td style={{ padding: '14px 18px' }}>
                           <b style={{ color: '#11221C', display: 'block', fontSize: 13, fontFamily: 'Manrope, sans-serif' }}>
                             {item.opportunity?.title}
                           </b>
-                          <small style={{ color: '#788A83', fontSize: 10 }}>{item.opportunity?.organization}</small>
+                          <small style={{ color: '#52665E', fontSize: 10 }}>{item.opportunity?.organization}</small>
                         </td>
 
                         {/* Category */}
@@ -1350,7 +1352,7 @@ export default function ApplicationTracker() {
                         </td>
 
                         {/* Updated */}
-                        <td style={{ padding: '14px 14px', color: '#788A83', fontSize: 11 }}>
+                        <td style={{ padding: '14px 14px', color: '#52665E', fontSize: 11 }}>
                           {formatFriendlyDate(item.updated_at)}
                         </td>
 
@@ -1367,9 +1369,9 @@ export default function ApplicationTracker() {
                             </button>
                             {item.opportunity?.url && (
                               <a
-                                href={item.opportunity.url}
+                                href={toExternalUrl(item.opportunity.url)}
                                 target="_blank"
-                                rel="noreferrer"
+                                rel="noopener noreferrer"
                                 className="icon-button"
                                 title="Open official opportunity"
                                 style={{ width: 30, height: 30, borderRadius: 6, border: '1px solid #E1E8E4' }}
@@ -1426,6 +1428,7 @@ export default function ApplicationTracker() {
         <AddOpportunityModal
           onClose={() => setAddingModalOpen(false)}
           savedPool={savedPool}
+          catalogOpps={catalogOpps}
           trackedOppIds={new Set(items.map(i => i.opportunity_id))}
           onAdd={addOpportunityToTracker}
         />
@@ -1637,7 +1640,15 @@ function CalendarPipelineView({
                   return (
                     <div
                       key={item.id}
+                      role="button"
+                      tabIndex={0}
                       onClick={() => onSelectApp(item)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelectApp(item);
+                        }
+                      }}
                       title={`${item.opportunity.title} — ${item.opportunity.organization}`}
                       style={{
                         background: cfg.bg,
@@ -1771,10 +1782,19 @@ function ApplicationDetailDrawer({
     }
   }
 
+  useEffect(() => {
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [onClose]);
+
   return (
     <div
       role="dialog"
       aria-modal="true"
+      aria-label={o.title}
       style={{
         position: 'fixed',
         inset: 0,
@@ -1819,7 +1839,7 @@ function ApplicationDetailDrawer({
               <span className="soft-tag" style={{ fontSize: 9, padding: '3px 7px' }}>
                 {o.category}
               </span>
-              <span style={{ fontSize: 11, color: '#788A83' }}>{o.organization}</span>
+              <span style={{ fontSize: 11, color: '#52665E' }}>{o.organization}</span>
             </div>
             <h2 style={{ margin: 0, fontSize: 18, fontFamily: 'Manrope, sans-serif', color: '#11221C' }}>
               {o.title}
@@ -1831,6 +1851,7 @@ function ApplicationDetailDrawer({
             className="icon-button"
             style={{ width: 32, height: 32, borderRadius: 8, background: '#EAEFEA' }}
             title="Close drawer"
+            aria-label="Close drawer"
           >
             <X size={16} />
           </button>
@@ -1926,9 +1947,9 @@ function ApplicationDetailDrawer({
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             {o.url && (
               <a
-                href={o.url}
+                href={toExternalUrl(o.url)}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="button button-light"
                 style={{ border: '1px solid #E1E8E4', fontSize: 11, padding: '10px 14px' }}
               >
@@ -2084,7 +2105,7 @@ function ApplicationDetailDrawer({
                     />
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                       <strong style={{ color: '#11221C' }}>{item.action}</strong>
-                      <span style={{ fontSize: 9, color: '#788A83' }}>{formatFriendlyDate(item.timestamp)}</span>
+                      <span style={{ fontSize: 9, color: '#52665E' }}>{formatFriendlyDate(item.timestamp)}</span>
                     </div>
                     {(item.details || item.description) && (
                       <p style={{ margin: '2px 0 0', color: '#5E736A', fontSize: 10 }}>
@@ -2094,7 +2115,7 @@ function ApplicationDetailDrawer({
                   </div>
                 ))
               ) : (
-                <div style={{ fontSize: 11, color: '#788A83' }}>No activity history recorded yet.</div>
+                <div style={{ fontSize: 11, color: '#52665E' }}>No activity history recorded yet.</div>
               )}
             </div>
           </div>
@@ -2143,11 +2164,13 @@ function ApplicationDetailDrawer({
 function AddOpportunityModal({
   onClose,
   savedPool,
+  catalogOpps,
   trackedOppIds,
   onAdd,
 }: {
   onClose: () => void;
   savedPool: { opportunity_id: string; opportunity: Opportunity }[];
+  catalogOpps: Opportunity[];
   trackedOppIds: Set<string>;
   onAdd: (opp: Opportunity, stage?: TrackerStage) => void;
 }) {
@@ -2156,12 +2179,22 @@ function AddOpportunityModal({
 
   // Available opportunities not yet tracked
   const availableSaved = savedPool.filter(s => !trackedOppIds.has(s.opportunity_id));
-  const availableDemo = demoOpportunities.filter(o => !trackedOppIds.has(o.id));
+  const availableDemo = catalogOpps.filter(o => !trackedOppIds.has(o.id));
+
+  useEffect(() => {
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [onClose]);
 
   return (
     <div
       role="dialog"
       aria-modal="true"
+      aria-label="Add Opportunity to Tracker"
+      onClick={onClose}
       style={{
         position: 'fixed',
         inset: 0,
@@ -2174,6 +2207,7 @@ function AddOpportunityModal({
       }}
     >
       <div
+        onClick={e => e.stopPropagation()}
         style={{
           background: '#fff',
           borderRadius: 16,
@@ -2200,8 +2234,8 @@ function AddOpportunityModal({
               Add Opportunity to Tracker
             </h3>
           </div>
-          <button onClick={onClose} className="icon-button" style={{ width: 32, height: 32, borderRadius: 8, background: '#F1F5F3' }}>
-            <X size={16} />
+          <button onClick={onClose} className="icon-button" aria-label="Close modal" style={{ width: 32, height: 32, borderRadius: 8, background: '#F1F5F3' }}>
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
 
@@ -2242,7 +2276,7 @@ function AddOpportunityModal({
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ fontSize: 10, color: '#788A83' }}>Initial Stage:</span>
+              <span style={{ fontSize: 10, color: '#52665E' }}>Initial Stage:</span>
               <select
                 value={initialStage}
                 onChange={e => setInitialStage(e.target.value as TrackerStage)}
@@ -2267,7 +2301,7 @@ function AddOpportunityModal({
         <div style={{ padding: '16px 22px', maxHeight: 380, overflowY: 'auto', display: 'grid', gap: 10 }}>
           {tab === 'saved' &&
             (availableSaved.length === 0 ? (
-              <div style={{ padding: '40px 10px', textAlign: 'center', color: '#788A83', fontSize: 12 }}>
+              <div style={{ padding: '40px 10px', textAlign: 'center', color: '#52665E', fontSize: 12 }}>
                 <p>All your saved bookmarks are already tracked.</p>
                 <Link className="button button-primary" href="/discover" onClick={onClose} style={{ display: 'inline-flex', marginTop: 10 }}>
                   Discover More Opportunities
@@ -2288,7 +2322,7 @@ function AddOpportunityModal({
                 >
                   <div>
                     <b style={{ fontSize: 12, color: '#11221C', display: 'block' }}>{opportunity.title}</b>
-                    <small style={{ fontSize: 10, color: '#788A83' }}>{opportunity.organization}</small>
+                    <small style={{ fontSize: 10, color: '#52665E' }}>{opportunity.organization}</small>
                   </div>
                   <button
                     className="button button-primary"
@@ -2303,7 +2337,7 @@ function AddOpportunityModal({
 
           {tab === 'curated' &&
             (availableDemo.length === 0 ? (
-              <div style={{ padding: '40px 10px', textAlign: 'center', color: '#788A83', fontSize: 12 }}>
+              <div style={{ padding: '40px 10px', textAlign: 'center', color: '#52665E', fontSize: 12 }}>
                 All curated featured opportunities are already in your pipeline.
               </div>
             ) : (
@@ -2321,7 +2355,7 @@ function AddOpportunityModal({
                 >
                   <div>
                     <b style={{ fontSize: 12, color: '#11221C', display: 'block' }}>{opp.title}</b>
-                    <small style={{ fontSize: 10, color: '#788A83' }}>
+                    <small style={{ fontSize: 10, color: '#52665E' }}>
                       {opp.organization} · {opp.category}
                     </small>
                   </div>

@@ -20,104 +20,102 @@ import {
   X,
   AlertTriangle
 } from 'lucide-react';
-import type { Opportunity, ReminderType } from '@/lib/types';
+import type { Opportunity, OpportunitySubmission, ReminderType } from '@/lib/types';
 import { SubmitOpportunityModal } from '@/components/submit-opportunity-modal';
 import { createClient } from '@/lib/supabase/client';
+import { dedupeOpportunities } from '@/lib/safe-fetch';
 import { getUrgencyInfo } from '@/lib/tracker-reminders';
 
-// Initial curated community pool listings to guarantee high-signal content out of the box
-const initialCommunityOpportunities: Opportunity[] = [
-  {
-    id: 'comm-1',
-    title: 'Linux Foundation Mentorship 2027',
-    organization: 'The Linux Foundation',
-    category: 'Open Source',
-    type: 'Mentorship',
-    location: 'Global',
-    mode: 'Remote',
-    deadline: '2027-02-15',
-    url: 'https://lfx.linuxfoundation.org/tools/mentorship/',
-    description: 'Work with core maintainers across Cloud Native, Kernel, and Security open source projects. Full-time and part-time stipends available for active student contributors.',
-    eligibility: ['Open to students & early-career developers', 'Proficiency in C, Go, Rust, or Python', 'Passion for open source'],
-    skills: ['Linux', 'Go', 'Kubernetes', 'Git', 'Open Source'],
-    source: 'Community Submission',
-    stipend: '$3,000 – $6,600 stipend',
-    featured: true,
-    tags: ['LFX', 'Mentorship', 'Cloud Native'],
-    is_community: true,
-    visibility_status: 'approved',
-    submitted_by: null
-  },
-  {
-    id: 'comm-2',
-    title: 'CERN Summer Student Programme 2027',
-    organization: 'CERN',
-    category: 'Research',
-    type: 'Fellowship',
-    location: 'Geneva, Switzerland',
-    mode: 'On-site',
-    deadline: '2027-01-31',
-    url: 'https://careers.cern/summer',
-    description: 'Spend 8 to 13 weeks participating in cutting-edge computing and physics projects at the Large Hadron Collider in Geneva. Includes travel allowance and living subsistence.',
-    eligibility: ['Undergraduate or Master students with at least 3 years completed', 'Enrolled in Computer Science, Physics, or Engineering', 'Good knowledge of English or French'],
-    skills: ['C++', 'Python', 'Distributed Systems', 'Data Analysis'],
-    source: 'Community Submission',
-    stipend: '90 CHF/day subsistence + travel',
-    featured: true,
-    tags: ['CERN', 'Physics', 'Research'],
-    is_community: true,
-    visibility_status: 'approved',
-    submitted_by: null
-  },
-  {
-    id: 'comm-3',
-    title: 'MLH Fellowship Open Source Cohort',
-    organization: 'Major League Hacking',
-    category: 'Internship',
-    type: 'Fellowship',
-    location: 'Global',
-    mode: 'Remote',
-    deadline: '2026-12-15',
-    url: 'https://fellowship.mlh.io/',
-    description: 'A 12-week remote internship alternative where fellows contribute directly to production open source software used by millions worldwide with dedicated mentor guidance.',
-    eligibility: ['Available 30+ hours/week', 'Proficiency in at least one modern language', 'Ability to communicate in English'],
-    skills: ['JavaScript', 'Python', 'GitHub', 'CI/CD', 'Code Review'],
-    source: 'Community Submission',
-    stipend: 'Educational stipend provided',
-    featured: false,
-    tags: ['MLH', 'Fellowship', 'Remote'],
-    is_community: true,
-    visibility_status: 'approved',
-    submitted_by: null
-  },
-  {
-    id: 'comm-4',
-    title: 'ETHGlobal Hackathon Circuit',
-    organization: 'ETHGlobal',
-    category: 'Hackathon',
-    type: 'Competition',
-    location: 'Global',
-    mode: 'Hybrid',
-    deadline: '2026-12-28',
-    url: 'https://ethglobal.com/',
-    description: 'Premier hackathon series for building decentralized applications, zero-knowledge proofs, and web3 infrastructure with over $500,000 in pooled bounties.',
-    eligibility: ['Open to all developers, designers, and students worldwide', 'Teams of 1–5 builders'],
-    skills: ['Solidity', 'TypeScript', 'Next.js', 'Cryptography', 'Smart Contracts'],
-    source: 'Community Submission',
-    stipend: '$500,000 in prizes & grants',
-    featured: false,
-    tags: ['Web3', 'Hackathon', 'Ethereum'],
-    is_community: true,
-    visibility_status: 'approved',
-    submitted_by: null
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUuid(value: string | null | undefined): boolean {
+  return Boolean(value && UUID_RE.test(value.trim()));
+}
+
+function toExternalUrl(rawUrl: string | null | undefined): string {
+  if (!rawUrl) return '#';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '#';
+  const candidate = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : trimmed.startsWith('//')
+      ? `https:${trimmed}`
+      : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    return ['http:', 'https:'].includes(parsed.protocol) ? parsed.toString() : '#';
+  } catch {
+    return '#';
   }
-];
+}
+
+const CATEGORY_CANONICAL_MAP: Record<string, string> = {
+  hackathon: 'Hackathon',
+  hackathons: 'Hackathon',
+  competition: 'Competition',
+  competitions: 'Competition',
+  internship: 'Internship',
+  internships: 'Internship',
+  fellowship: 'Fellowship',
+  fellowships: 'Fellowship',
+  scholarship: 'Scholarship',
+  scholarships: 'Scholarship',
+  grant: 'Grant',
+  grants: 'Grant',
+  workshop: 'Workshop',
+  workshops: 'Workshop',
+  mentorship: 'Mentorship',
+  mentorships: 'Mentorship',
+  'open source': 'Open Source',
+  'open-source': 'Open Source',
+  opensource: 'Open Source',
+  'full-time': 'Full-time',
+  'full time': 'Full-time',
+  fulltime: 'Full-time',
+  research: 'Research',
+};
+
+function normalizeCategoryLabel(raw?: string | null): string {
+  const cleaned = (raw || '').trim().replace(/\s+/g, ' ');
+  if (!cleaned) return '';
+  const lower = cleaned.toLowerCase();
+  if (CATEGORY_CANONICAL_MAP[lower]) return CATEGORY_CANONICAL_MAP[lower];
+  const singular =
+    lower.length > 4 && lower.endsWith('s') && !/(ss|us|is)$/.test(lower)
+      ? lower.slice(0, -1)
+      : lower;
+  if (CATEGORY_CANONICAL_MAP[singular]) return CATEGORY_CANONICAL_MAP[singular];
+  return singular.replace(/\b\w/g, ch => ch.toUpperCase());
+}
+
+function matchesCategory(o: Opportunity, selected: string): boolean {
+  if (selected === 'All categories') return true;
+  const target = normalizeCategoryLabel(selected);
+  return (
+    normalizeCategoryLabel(o.category) === target ||
+    normalizeCategoryLabel(o.type) === target
+  );
+}
+
+function getContributorLabel(o: Opportunity): string {
+  if (o.submitted_by_name && o.submitted_by_name.trim()) {
+    return o.submitted_by_name.trim();
+  }
+  if (o.submitted_by && o.submitted_by.trim() && !isUuid(o.submitted_by)) {
+    return o.submitted_by.trim();
+  }
+  return o.is_community ? 'Community Member' : 'IntelKit Team';
+}
 
 export default function CommunityPage() {
-  const [opportunities, setOpportunities] = useState<Opportunity[]>(initialCommunityOpportunities);
+  const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All categories');
+  const [modeFilter, setModeFilter] = useState<'All' | 'Online' | 'Offline' | 'Hybrid'>('All');
+  const [locationFilter, setLocationFilter] = useState('All locations');
+  const [costFilter, setCostFilter] = useState<'All' | 'Paid' | 'Free'>('All');
+  const [deadlineFilter, setDeadlineFilter] = useState<'All' | 'Closing Soon' | 'This Month' | 'Rolling'>('All');
   const [statusFilter, setStatusFilter] = useState('All status');
   const [isSubmitModalOpen, setIsSubmitModalOpen] = useState(false);
 
@@ -125,6 +123,8 @@ export default function CommunityPage() {
   const [user, setUser] = useState<{ id: string } | null>(null);
   const [trackedIds, setTrackedIds] = useState<Set<string>>(new Set());
   const [trackingLoadingId, setTrackingLoadingId] = useState<string | null>(null);
+  const [mySubmissions, setMySubmissions] = useState<OpportunitySubmission[]>([]);
+  const [showMySubmissions, setShowMySubmissions] = useState(false);
 
   // Reminder modal state
   const [reminderModalOpp, setReminderModalOpp] = useState<Opportunity | null>(null);
@@ -136,6 +136,35 @@ export default function CommunityPage() {
 
   // Toast / notification message
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastIsError, setToastIsError] = useState(false);
+
+  const showToast = useCallback((message: string, isError = false) => {
+    setToastMessage(message);
+    setToastIsError(isError);
+    setTimeout(() => setToastMessage(null), 4500);
+  }, []);
+
+  useEffect(() => {
+    if (!reminderModalOpp) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setReminderModalOpp(null);
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [reminderModalOpp]);
+
+  const loadMySubmissions = useCallback(async () => {
+    try {
+      const res = await fetch('/api/submissions?user_only=true');
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      if (data?.ok && Array.isArray(data.submissions)) {
+        setMySubmissions(data.submissions as OpportunitySubmission[]);
+      }
+    } catch {
+      // Non-fatal
+    }
+  }, []);
 
   // Load community opportunities & user applications
   const loadOpportunities = useCallback(async () => {
@@ -144,7 +173,7 @@ export default function CommunityPage() {
       const { data: { user: currentUser } } = await supabase.auth.getUser();
       setUser(currentUser ? { id: currentUser.id } : null);
 
-      // Load tracked opportunities for user
+      // Load tracked opportunities & user submissions for signed-in user
       if (currentUser) {
         const { data: appData } = await supabase
           .from('user_applications')
@@ -154,21 +183,17 @@ export default function CommunityPage() {
         if (appData) {
           setTrackedIds(new Set(appData.map(a => a.opportunity_id)));
         }
+
+        void loadMySubmissions();
       }
 
       // 1. Try fetching from /api/submissions
       try {
         const subRes = await fetch('/api/submissions');
         if (subRes.ok) {
-          const subData = await subRes.json();
-          if (subData.opportunities && subData.opportunities.length > 0) {
-            const merged = [...subData.opportunities];
-            initialCommunityOpportunities.forEach(init => {
-              if (!merged.some(m => m.url === init.url || m.id === init.id)) {
-                merged.push(init);
-              }
-            });
-            setOpportunities(merged);
+          const subData = await subRes.json().catch(() => null);
+          if (Array.isArray(subData?.opportunities)) {
+            setOpportunities(dedupeOpportunities(subData.opportunities as Opportunity[]));
             return;
           }
         }
@@ -181,27 +206,46 @@ export default function CommunityPage() {
         .from('opportunities')
         .select('*')
         .eq('visibility_status', 'approved')
+        .eq('is_community', true)
         .order('created_at', { ascending: false });
 
       if (!oppErr && oppData && oppData.length > 0) {
-        // Merge with initial pool to avoid duplicates by URL
-        const merged = [...oppData];
-        initialCommunityOpportunities.forEach(init => {
-          if (!merged.some(m => m.url === init.url || m.id === init.id)) {
-            merged.push(init);
+        const rawOpps = oppData as Opportunity[];
+        const uuids = Array.from(
+          new Set(rawOpps.filter(o => !o.submitted_by_name && isUuid(o.submitted_by)).map(o => o.submitted_by as string))
+        );
+        const nameMap = new Map<string, string>();
+        if (uuids.length > 0) {
+          const { data: profs } = await supabase
+            .from('profiles')
+            .select('id, full_name, display_name')
+            .in('id', uuids);
+          for (const p of profs || []) {
+            const name =
+              (typeof p.full_name === 'string' && p.full_name.trim()) ||
+              (typeof p.display_name === 'string' && p.display_name.trim()) ||
+              null;
+            if (name && typeof p.id === 'string') nameMap.set(p.id, name);
           }
-        });
-        setOpportunities(merged);
+        }
+        const enriched: Opportunity[] = rawOpps.map(o => ({
+          ...o,
+          submitted_by_name:
+            o.submitted_by_name ||
+            (o.submitted_by ? nameMap.get(o.submitted_by) : undefined) ||
+            null,
+        }));
+        setOpportunities(dedupeOpportunities(enriched));
       } else {
-        setOpportunities(initialCommunityOpportunities);
+        setOpportunities([]);
       }
     } catch (err) {
-      console.warn('Could not load community items from Supabase, using curated pool:', err);
-      setOpportunities(initialCommunityOpportunities);
+      console.warn('Could not load community items from Supabase:', err);
+      setOpportunities([]);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadMySubmissions]);
 
   useEffect(() => {
     void loadOpportunities();
@@ -260,10 +304,9 @@ export default function CommunityPage() {
       }
 
       setTrackedIds(prev => new Set(prev).add(opp.id));
-      setToastMessage(`"${opp.title}" added to your Application Tracker!`);
-      setTimeout(() => setToastMessage(null), 4000);
+      showToast(`"${opp.title}" added to your Application Tracker!`);
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Could not track application.');
+      showToast(err instanceof Error ? err.message : 'Could not track application.', true);
     } finally {
       setTrackingLoadingId(null);
     }
@@ -306,44 +349,129 @@ export default function CommunityPage() {
     }
   }
 
-  // Categories list
+  // Categories & locations lists
   const categories = useMemo(() => {
     const set = new Set<string>();
     opportunities.forEach(o => {
-      if (o.category) set.add(o.category);
+      const cat = normalizeCategoryLabel(o.category);
+      if (cat) set.add(cat);
+      const typ = normalizeCategoryLabel(o.type);
+      if (typ) set.add(typ);
     });
     return Array.from(set).sort();
   }, [opportunities]);
 
+  const locations = useMemo(() => {
+    const set = new Set<string>();
+    opportunities.forEach(o => {
+      if (o.location && o.location.trim() && o.location !== 'Not specified') {
+        set.add(o.location.trim());
+      }
+    });
+    return Array.from(set).sort();
+  }, [opportunities]);
+
+  const hasActiveFilters =
+    search.trim() !== '' ||
+    categoryFilter !== 'All categories' ||
+    modeFilter !== 'All' ||
+    locationFilter !== 'All locations' ||
+    costFilter !== 'All' ||
+    deadlineFilter !== 'All' ||
+    statusFilter !== 'All status';
+
+  function clearAllFilters() {
+    setSearch('');
+    setCategoryFilter('All categories');
+    setModeFilter('All');
+    setLocationFilter('All locations');
+    setCostFilter('All');
+    setDeadlineFilter('All');
+    setStatusFilter('All status');
+  }
+
   // Filtered opportunities
   const filtered = useMemo(() => {
-    return opportunities.filter(o => {
-      const matchQuery = `${o.title} ${o.organization} ${o.description} ${(o.skills || []).join(' ')} ${o.category}`
-        .toLowerCase()
-        .includes(search.toLowerCase());
+    const now = new Date();
+    const q = search.trim().toLowerCase();
 
-      const matchCategory =
-        categoryFilter === 'All categories' || o.category === categoryFilter;
+    return opportunities.filter(o => {
+      const matchQuery =
+        !q ||
+        `${o.title} ${o.organization} ${o.description} ${o.location || ''} ${(o.skills || []).join(' ')} ${(o.tags || []).join(' ')} ${o.category}`
+          .toLowerCase()
+          .includes(q);
+
+      const matchCategory = matchesCategory(o, categoryFilter);
+
+      const modeText = `${o.mode || ''} ${o.location || ''}`.toLowerCase();
+      const matchMode =
+        modeFilter === 'All' ||
+        (modeFilter === 'Online' && /\b(remote|online|virtual|global)\b/i.test(modeText) && !/\b(on-?site|in-?person|offline)\b/i.test(o.mode || '')) ||
+        (modeFilter === 'Offline' && /\b(on-?site|in-?person|offline)\b/i.test(o.mode || '')) ||
+        (modeFilter === 'Hybrid' && /\bhybrid\b/i.test(o.mode || ''));
+
+      const matchLocation =
+        locationFilter === 'All locations' ||
+        (o.location || '').toLowerCase().includes(locationFilter.toLowerCase());
+
+      const stipendText = (o.stipend || '').trim();
+      const hasPaidIndicator =
+        (stipendText.length > 0 && !/^(none|n\/a|unpaid|free|no stipend)$/i.test(stipendText)) ||
+        /\b(stipend|paid|salary|prize|bounty|bounties|grant|fellowship|compensation|\$|₹|€|£|chf)\b/i.test(
+          `${stipendText} ${(o.tags || []).join(' ')} ${o.description || ''}`
+        );
+      const matchCost =
+        costFilter === 'All' ||
+        (costFilter === 'Paid' && hasPaidIndicator) ||
+        (costFilter === 'Free' && !hasPaidIndicator);
+
+      let matchDeadline = true;
+      if (deadlineFilter !== 'All') {
+        if (!o.deadline) {
+          matchDeadline = deadlineFilter === 'Rolling';
+        } else {
+          const parsed = new Date(o.deadline.includes('T') ? o.deadline : `${o.deadline}T23:59:59Z`);
+          if (Number.isNaN(parsed.getTime())) {
+            matchDeadline = deadlineFilter === 'Rolling';
+          } else {
+            const diffDays = (parsed.getTime() - now.getTime()) / (1000 * 60 * 60 * 24);
+            if (deadlineFilter === 'Closing Soon') {
+              matchDeadline = diffDays >= 0 && diffDays <= 7;
+            } else if (deadlineFilter === 'This Month') {
+              matchDeadline = diffDays >= 0 && diffDays <= 30;
+            } else if (deadlineFilter === 'Rolling') {
+              matchDeadline = false;
+            }
+          }
+        }
+      }
 
       const matchStatus =
         statusFilter === 'All status' ||
         (statusFilter === 'Verified' && o.source !== 'Community Submission' && !o.is_community) ||
         (statusFilter === 'Community' && (o.is_community || o.source === 'Community Submission'));
 
-      return matchQuery && matchCategory && matchStatus;
+      return matchQuery && matchCategory && matchMode && matchLocation && matchCost && matchDeadline && matchStatus;
     });
-  }, [opportunities, search, categoryFilter, statusFilter]);
+  }, [opportunities, search, categoryFilter, modeFilter, locationFilter, costFilter, deadlineFilter, statusFilter]);
 
   return (
     <>
       {/* Toast Alert */}
       {toastMessage && (
-        <div className="community-toast" role="status">
-          <CheckCircle2 size={16} />
+        <div
+          className="community-toast"
+          role={toastIsError ? 'alert' : 'status'}
+          style={toastIsError ? { borderColor: 'rgba(239, 68, 68, 0.35)', background: '#fff5f5', color: '#991b1b' } : undefined}
+        >
+          {toastIsError ? <AlertTriangle size={16} /> : <CheckCircle2 size={16} />}
           <span>{toastMessage}</span>
-          <Link href="/tracker" className="toast-link">
-            View Tracker ↗
-          </Link>
+          {!toastIsError && (
+            <Link href="/tracker" className="toast-link">
+              View Tracker ↗
+            </Link>
+          )}
         </div>
       )}
 
@@ -357,13 +485,88 @@ export default function CommunityPage() {
             submitted by ambitious builders and verified by IntelKit AI.
           </p>
         </div>
-        <button
-          className="button button-primary"
-          onClick={() => setIsSubmitModalOpen(true)}
-        >
-          <Plus size={16} /> Submit an Opportunity
-        </button>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          {user && (
+            <button
+              className="button button-secondary"
+              onClick={() => {
+                setShowMySubmissions(prev => !prev);
+                if (!showMySubmissions) void loadMySubmissions();
+              }}
+            >
+              My Submissions ({mySubmissions.length})
+            </button>
+          )}
+          <button
+            className="button button-primary"
+            onClick={() => setIsSubmitModalOpen(true)}
+          >
+            <Plus size={16} /> Submit an Opportunity
+          </button>
+        </div>
       </div>
+
+      {/* User Submissions Status Panel */}
+      {user && showMySubmissions && (
+        <div className="panel" style={{ marginBottom: 20, padding: '16px 20px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: 16 }}>Your Community Submissions</h3>
+              <small style={{ color: '#52665E' }}>Status of links you have submitted to the pool</small>
+            </div>
+            <button className="button button-light" onClick={() => setShowMySubmissions(false)}>
+              Close
+            </button>
+          </div>
+          {mySubmissions.length === 0 ? (
+            <p style={{ margin: 0, color: '#52665E', fontSize: 14 }}>
+              You haven&apos;t submitted any opportunities yet. Click &ldquo;Submit an Opportunity&rdquo; to share one!
+            </p>
+          ) : (
+            <div style={{ display: 'grid', gap: 8 }}>
+              {mySubmissions.slice(0, 10).map(sub => (
+                <div
+                  key={sub.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 12,
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    border: '1px solid #e2e8f0',
+                    background: '#f8fafc',
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <a
+                      href={toExternalUrl(sub.submitted_url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-link"
+                      style={{ fontWeight: 600, fontSize: 13, display: 'inline-block', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                    >
+                      {sub.submitted_url}
+                    </a>
+                    {sub.moderation_notes && (
+                      <div><small style={{ color: '#52665E' }}>{sub.moderation_notes}</small></div>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span className="soft-tag">{sub.submission_status}</span>
+                    {sub.opportunity_id && (
+                      <Link href={`/opportunities/${encodeURIComponent(sub.opportunity_id)}`} className="text-link">
+                        View <ArrowUpRight size={13} />
+                      </Link>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Community Banner */}
       <div className="community-hero-banner">
@@ -374,9 +577,9 @@ export default function CommunityPage() {
           </div>
           <h2>Powering peer discovery across top engineering programs.</h2>
           <p>
-            Every community submission is scraped and structured by IntelKit with zero fabricated
-            requirements. You can track opportunities directly into your private tracker and schedule
-            smart deadline reminders in one click.
+            Every community submission is extracted and structured automatically from its source URL.
+            Always verify official details on the original listing, and track opportunities or
+            schedule deadline reminders in one click.
           </p>
         </div>
         <div className="community-hero-stats">
@@ -385,8 +588,8 @@ export default function CommunityPage() {
             <span>Total Listings</span>
           </div>
           <div className="c-stat-box">
-            <b>100%</b>
-            <span>AI Verified</span>
+            <b>Auto</b>
+            <span>AI Structured</span>
           </div>
           <div className="c-stat-box">
             <b>Free</b>
@@ -396,13 +599,13 @@ export default function CommunityPage() {
       </div>
 
       {/* Search & Filters */}
-      <div className="search-toolbar">
-        <div className="search-box">
+      <div className="search-toolbar" style={{ flexWrap: 'wrap', gap: 10 }}>
+        <div className="search-box" style={{ flex: '1 1 260px' }}>
           <Search size={18} />
           <input
             value={search}
             onChange={e => setSearch(e.target.value)}
-            placeholder="Search roles, technologies, organizations, or programs…"
+            placeholder="Search roles, technologies, organizations, or locations…"
             aria-label="Search community opportunities"
           />
         </div>
@@ -422,6 +625,61 @@ export default function CommunityPage() {
         </div>
 
         <div className="filter-control">
+          <Globe size={16} />
+          <select
+            aria-label="Filter mode"
+            value={modeFilter}
+            onChange={e => setModeFilter(e.target.value as 'All' | 'Online' | 'Offline' | 'Hybrid')}
+          >
+            <option value="All">All modes</option>
+            <option value="Online">Online / Remote</option>
+            <option value="Offline">Offline / On-site</option>
+            <option value="Hybrid">Hybrid</option>
+          </select>
+        </div>
+
+        <div className="filter-control">
+          <MapPin size={16} />
+          <select
+            aria-label="Filter location"
+            value={locationFilter}
+            onChange={e => setLocationFilter(e.target.value)}
+          >
+            <option value="All locations">All locations</option>
+            {locations.map(loc => (
+              <option key={loc} value={loc}>{loc}</option>
+            ))}
+          </select>
+        </div>
+
+        <div className="filter-control">
+          <Sparkles size={16} />
+          <select
+            aria-label="Filter paid or free"
+            value={costFilter}
+            onChange={e => setCostFilter(e.target.value as 'All' | 'Paid' | 'Free')}
+          >
+            <option value="All">Paid & Free</option>
+            <option value="Paid">Paid / Stipend / Prizes</option>
+            <option value="Free">Free / Unpaid</option>
+          </select>
+        </div>
+
+        <div className="filter-control">
+          <CalendarDays size={16} />
+          <select
+            aria-label="Filter deadline urgency"
+            value={deadlineFilter}
+            onChange={e => setDeadlineFilter(e.target.value as 'All' | 'Closing Soon' | 'This Month' | 'Rolling')}
+          >
+            <option value="All">All deadlines</option>
+            <option value="Closing Soon">Closing Soon (≤ 7d)</option>
+            <option value="This Month">This Month (≤ 30d)</option>
+            <option value="Rolling">Rolling / Open</option>
+          </select>
+        </div>
+
+        <div className="filter-control">
           <ShieldCheck size={16} />
           <select
             aria-label="Filter verification status"
@@ -433,6 +691,22 @@ export default function CommunityPage() {
             <option value="Community">Community Sourced</option>
           </select>
         </div>
+      </div>
+
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '8px 0 16px', flexWrap: 'wrap', gap: 8 }}>
+        <small style={{ color: '#52665E', fontWeight: 500 }}>
+          Showing <b>{filtered.length}</b> of <b>{opportunities.length}</b> community opportunities
+        </small>
+        {hasActiveFilters && (
+          <button
+            type="button"
+            className="button button-light"
+            onClick={clearAllFilters}
+            style={{ padding: '6px 12px', fontSize: 13 }}
+          >
+            <X size={14} /> Clear Filters
+          </button>
+        )}
       </div>
 
       {/* Listing Grid */}
@@ -497,7 +771,7 @@ export default function CommunityPage() {
                 {/* Submitter Attribution (No private PII) */}
                 <div className="submitter-attribution">
                   <Users size={12} />
-                  <span>Submitted by community member</span>
+                  <span>Pooled by {getContributorLabel(o)}</span>
                 </div>
 
                 {/* Description */}
@@ -580,9 +854,14 @@ export default function CommunityPage() {
                 </div>
 
                 <div className="card-footer" style={{ marginTop: 8, paddingTop: 8 }}>
-                  <span className="source-label">
-                    {o.source || 'Community'}
-                  </span>
+                  <a
+                    href={toExternalUrl(o.url)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-link"
+                  >
+                    Official link <ArrowUpRight size={14} />
+                  </a>
                   <Link href={`/opportunities/${encodeURIComponent(o.id)}`} className="text-link">
                     Full details <ArrowUpRight size={14} />
                   </Link>
@@ -597,31 +876,35 @@ export default function CommunityPage() {
       <SubmitOpportunityModal
         isOpen={isSubmitModalOpen}
         onClose={() => setIsSubmitModalOpen(false)}
+        currentUser={user}
         onSubmitted={newOpp => {
           if (newOpp) {
-            setOpportunities(prev => [newOpp, ...prev]);
-            setToastMessage(`"${newOpp.title}" has been published to the community pool!`);
-            setTimeout(() => setToastMessage(null), 4000);
+            setOpportunities(prev => [
+              newOpp,
+              ...prev.filter(item => item.id !== newOpp.id && item.url !== newOpp.url),
+            ]);
+            showToast(`"${newOpp.title}" has been published to the community pool!`);
           }
+          void loadMySubmissions();
         }}
       />
 
       {/* Reminder Configuration Modal */}
       {reminderModalOpp && (
         <div className="modal-backdrop" onClick={() => setReminderModalOpp(null)}>
-          <div className="modal-card" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true">
+          <div className="modal-card" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="community-reminder-modal-title">
             <div className="modal-head">
               <div className="modal-title-wrap">
-                <div className="modal-icon-badge">
+                <div className="modal-icon-badge" aria-hidden="true">
                   <Bell size={18} />
                 </div>
                 <div>
                   <span className="eyebrow">SMART DEADLINE REMINDER</span>
-                  <h2>Set Opportunity Reminder</h2>
+                  <h2 id="community-reminder-modal-title">Set Opportunity Reminder</h2>
                 </div>
               </div>
-              <button className="modal-close-btn" onClick={() => setReminderModalOpp(null)}>
-                <X size={18} />
+              <button type="button" className="modal-close-btn" onClick={() => setReminderModalOpp(null)} aria-label="Close modal">
+                <X size={18} aria-hidden="true" />
               </button>
             </div>
 

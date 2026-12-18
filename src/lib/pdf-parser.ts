@@ -1,4 +1,3 @@
-import { PDFParse } from 'pdf-parse';
 import zlib from 'zlib';
 
 export interface ExtractedPdfSection {
@@ -32,31 +31,33 @@ const COMMON_SECTION_HEADERS = [
   { key: 'summary', regex: /(?:^|\n)\s*(?:[0-9IVX]+\.?\s*)?(?:summary|professional summary|profile|about me|objective|career objective)\b/i },
 ];
 
+const PDF_PARSE_TIMEOUT_MS = 15_000;
+
 /**
- * Validates that binary data starts with the PDF magic header (%PDF-)
+ * Validates that binary data contains the PDF magic header (%PDF-) within the first 1024 bytes.
  */
 export function isValidPdfBuffer(data: Buffer | ArrayBuffer | Uint8Array): boolean {
-  if (data instanceof ArrayBuffer) {
-    const view = new DataView(data);
-    if (view.byteLength < 5) return false;
-    return (
-      view.getUint8(0) === 0x25 &&
-      view.getUint8(1) === 0x50 &&
-      view.getUint8(2) === 0x44 &&
-      view.getUint8(3) === 0x46 &&
-      view.getUint8(4) === 0x2D
-    );
-  }
-
-  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  const bytes =
+    data instanceof ArrayBuffer
+      ? new Uint8Array(data)
+      : data instanceof Uint8Array
+        ? data
+        : new Uint8Array(data);
   if (bytes.length < 5) return false;
-  return (
-    bytes[0] === 0x25 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x44 &&
-    bytes[3] === 0x46 &&
-    bytes[4] === 0x2D
-  );
+
+  const searchLimit = Math.min(bytes.length - 4, 1024);
+  for (let i = 0; i < searchLimit; i++) {
+    if (
+      bytes[i] === 0x25 && // %
+      bytes[i + 1] === 0x50 && // P
+      bytes[i + 2] === 0x44 && // D
+      bytes[i + 3] === 0x46 && // F
+      bytes[i + 4] === 0x2d // -
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -113,6 +114,31 @@ export function detectSections(fullText: string): ExtractedPdfSection[] {
   return sections;
 }
 
+function decodePdfHexString(hex: string): string {
+  const clean = hex.replace(/\s+/g, '');
+  if (clean.length < 2 || clean.length % 2 !== 0) return '';
+  const bytes = Buffer.from(clean, 'hex');
+  // UTF-16BE BOM or 2-byte zero-padded ASCII (e.g. 0048 0065)
+  if (bytes.length >= 2 && ((bytes[0] === 0xfe && bytes[1] === 0xff) || (bytes.length % 2 === 0 && bytes[0] === 0x00))) {
+    let out = '';
+    const start = bytes[0] === 0xfe && bytes[1] === 0xff ? 2 : 0;
+    for (let i = start; i + 1 < bytes.length; i += 2) {
+      const code = (bytes[i] << 8) | bytes[i + 1];
+      if (code >= 32 && code !== 127) out += String.fromCharCode(code);
+    }
+    return out;
+  }
+  return bytes.toString('latin1').replace(/[^\x20-\x7E\n\r\t]/g, ' ');
+}
+
+function decodePdfLiteralString(raw: string): string {
+  return raw
+    .replace(/\\n/g, '\n')
+    .replace(/\\r/g, '\r')
+    .replace(/\\t/g, '\t')
+    .replace(/\\([()\\])/g, '$1');
+}
+
 /**
  * Direct stream extractor that parses text streams without requiring external worker scripts.
  * Used as a fallback when pdf-parse encounters worker or bundler resolution issues.
@@ -123,41 +149,67 @@ export function extractTextDirectFromStreams(buffer: Buffer): {
   pages: { pageNumber: number; text: string }[];
   isScanned: boolean;
 } {
-  const content = buffer.toString('binary');
+  const content = buffer.toString('latin1');
   const pageMatches = content.match(/\/Type\s*\/Page\b/g);
   const countMatch = content.match(/\/Count\s+(\d+)/);
   const pageCount = pageMatches ? pageMatches.length : (countMatch ? parseInt(countMatch[1], 10) : 1);
 
-  const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+  const streamRegex = /stream\r?\n([\s\S]*?)endstream/g;
   let match;
   let fullText = '';
   const collectedChunks: string[] = [];
 
   while ((match = streamRegex.exec(content)) !== null) {
-    const rawStream = Buffer.from(match[1], 'binary');
+    const rawBody = match[1].replace(/\r?\n$/, '');
+    const rawStream = Buffer.from(rawBody, 'latin1');
     let textChunk = '';
     try {
       const decompressed = zlib.inflateSync(rawStream);
-      textChunk = decompressed.toString('utf-8');
+      textChunk = decompressed.toString('latin1');
     } catch {
-      textChunk = rawStream.toString('utf-8');
+      textChunk = rawStream.toString('latin1');
     }
 
-    const streamText: string[] = [];
-    const tjRegex = /\(([^)]+)\)\s*Tj/g;
+    const streamLines: string[] = [];
+    // Parse text operators in order: (str) Tj, <hex> Tj, [...] TJ, (str) ', (str) "
+    const opRegex = /(?:\(((?:\\.|[^\\)])*)\)\s*(?:Tj|'|")|<([0-9A-Fa-f\s]+)>\s*Tj|\[([\s\S]*?)\]\s*TJ|(\bT\*|\bTD|\bTd))/g;
     let m;
-    while ((m = tjRegex.exec(textChunk)) !== null) {
-      streamText.push(m[1].replace(/\\([()\\])/g, '$1'));
-    }
-    const tjArrayRegex = /\[([^\]]+)\]\s*TJ/g;
-    while ((m = tjArrayRegex.exec(textChunk)) !== null) {
-      const inner = m[1].match(/\(([^)]+)\)/g);
-      if (inner) {
-        streamText.push(inner.map((s) => s.slice(1, -1).replace(/\\([()\\])/g, '$1')).join(' '));
+    let currentLine = '';
+
+    while ((m = opRegex.exec(textChunk)) !== null) {
+      if (m[1] !== undefined) {
+        currentLine += decodePdfLiteralString(m[1]);
+      } else if (m[2] !== undefined) {
+        currentLine += decodePdfHexString(m[2]);
+      } else if (m[3] !== undefined) {
+        const innerRegex = /\(((?:\\.|[^\\)])*)\)|<([0-9A-Fa-f\s]+)>|(-?\d+(?:\.\d+)?)/g;
+        let inner;
+        while ((inner = innerRegex.exec(m[3])) !== null) {
+          if (inner[1] !== undefined) {
+            currentLine += decodePdfLiteralString(inner[1]);
+          } else if (inner[2] !== undefined) {
+            currentLine += decodePdfHexString(inner[2]);
+          } else if (inner[3] !== undefined) {
+            const kern = parseFloat(inner[3]);
+            if (kern < -120) currentLine += ' ';
+          }
+        }
+      } else if (m[4] !== undefined) {
+        const cleanedLine = currentLine.replace(/\u0000/g, '').trim();
+        if (cleanedLine.length > 0) {
+          streamLines.push(cleanedLine);
+        }
+        currentLine = '';
       }
     }
-    if (streamText.length > 0) {
-      const joined = streamText.join(' ');
+
+    const trailing = currentLine.replace(/\u0000/g, '').trim();
+    if (trailing.length > 0) {
+      streamLines.push(trailing);
+    }
+
+    if (streamLines.length > 0) {
+      const joined = streamLines.join('\n');
       collectedChunks.push(joined);
       fullText += joined + '\n';
     }
@@ -179,7 +231,10 @@ export function extractTextDirectFromStreams(buffer: Buffer): {
  */
 export async function parsePdf(
   input: Buffer | ArrayBuffer | Uint8Array,
+  options?: { requestId?: string; timeoutMs?: number },
 ): Promise<PdfParseResult> {
+  const requestId = options?.requestId || 'pdf-parse';
+  const timeoutMs = options?.timeoutMs ?? PDF_PARSE_TIMEOUT_MS;
   const buffer = Buffer.isBuffer(input)
     ? input
     : input instanceof ArrayBuffer
@@ -194,19 +249,30 @@ export async function parsePdf(
     throw new Error('Invalid file format: file does not have a valid PDF header.');
   }
 
-  let parser: PDFParse | null = null;
+  let parser: { getText: () => Promise<{ text?: string; total?: number; pages?: { num?: number; text?: string }[] }>; getInfo: () => Promise<{ info?: Record<string, unknown> }>; destroy: () => Promise<void> } | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
+    const { PDFParse } = await import('pdf-parse');
     parser = new PDFParse({ data: buffer });
-    const textResult = await parser.getText();
+    const textResult = await Promise.race([
+      parser.getText(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('PDF text extraction timed out.')), timeoutMs);
+      }),
+    ]);
+    if (timer) clearTimeout(timer);
     const infoResult = await parser.getInfo().catch(() => null);
 
-    const rawText = (textResult.text || '').trim();
+    const rawText = (textResult.text || '').replace(/\u0000/g, '').trim();
     // Strip default pdf-parse page footers like "-- 1 of 2 --"
     const cleanedText = rawText.replace(/(?:^|\n)--\s*\d+\s*of\s*\d+\s*--\s*(?:\n|$)/gi, '\n').trim();
     const pageCount = textResult.total || (textResult.pages ? textResult.pages.length : 1);
     const pages = (textResult.pages || []).map((p, idx) => ({
       pageNumber: p.num || idx + 1,
-      text: (p.text || '').replace(/(?:^|\n)--\s*\d+\s*of\s*\d+\s*--\s*(?:\n|$)/gi, '\n').trim(),
+      text: (p.text || '')
+        .replace(/\u0000/g, '')
+        .replace(/(?:^|\n)--\s*\d+\s*of\s*\d+\s*--\s*(?:\n|$)/gi, '\n')
+        .trim(),
     }));
 
     // If total text is empty or very low (< 40 characters total or < 20 per page),
@@ -214,6 +280,10 @@ export async function parsePdf(
     const isScanned = cleanedText.length < 40 || (pageCount > 0 && cleanedText.length / pageCount < 20);
 
     const sections = detectSections(cleanedText);
+
+    console.info(
+      `[pdf-parser][${requestId}] Parsed via pdf-parse (pages=${pageCount}, chars=${cleanedText.length}, isScanned=${isScanned})`,
+    );
 
     return {
       text: cleanedText,
@@ -228,12 +298,18 @@ export async function parsePdf(
         creator: typeof infoResult.info.Creator === 'string' ? infoResult.info.Creator : undefined,
       } : undefined,
     };
-  } catch (_error) {
+  } catch (error) {
+    if (timer) clearTimeout(timer);
+    const reason = error instanceof Error ? error.message : String(error);
+    console.warn(`[pdf-parser][${requestId}] Primary pdf-parse failed (${reason}), using stream fallback`);
     // If standard parsing fails (e.g. Next.js fake worker load, serverless bundle),
     // fallback seamlessly to direct stream extraction
     try {
       const fallback = extractTextDirectFromStreams(buffer);
       const sections = detectSections(fallback.text);
+      console.info(
+        `[pdf-parser][${requestId}] Parsed via stream-fallback (pages=${fallback.pageCount}, chars=${fallback.text.length}, isScanned=${fallback.isScanned})`,
+      );
       return {
         text: fallback.text,
         pageCount: fallback.pageCount,
@@ -247,6 +323,7 @@ export async function parsePdf(
       throw new Error(`Failed to parse PDF: ${msg}`);
     }
   } finally {
+    if (timer) clearTimeout(timer);
     if (parser) {
       await parser.destroy().catch(() => {});
     }

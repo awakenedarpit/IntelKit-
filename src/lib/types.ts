@@ -117,6 +117,7 @@ export type Opportunity = {
   tags?: string[];
   visibility_status?: OpportunityVisibility;
   submitted_by?: string | null;
+  submitted_by_name?: string | null;
   is_community?: boolean;
 };
 

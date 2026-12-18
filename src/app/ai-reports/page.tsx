@@ -20,12 +20,13 @@ import {
   Award
 } from 'lucide-react';
 import type { FitReport, Opportunity, MatchClassification, EligibilityStatus, FitRecommendation } from '@/lib/types';
-import { demoOpportunities } from '@/lib/demo-data';
+import { safeReadJson } from '@/lib/safe-fetch';
 import { createClient } from '@/lib/supabase/client';
 
 export default function AIReportsPage() {
   const [reports, setReports] = useState<FitReport[]>([]);
   const [opportunitiesMap, setOpportunitiesMap] = useState<Record<string, Opportunity>>({});
+  const [suggestedOpportunities, setSuggestedOpportunities] = useState<Opportunity[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [filterEligibility, setFilterEligibility] = useState<string>('all');
@@ -49,15 +50,25 @@ export default function AIReportsPage() {
           return;
         }
 
+        // Load recent real opportunities from Supabase for "Analyze more opportunities"
+        const { data: recentOpps } = await supabase
+          .from('opportunities')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(4);
+        if (active && Array.isArray(recentOpps)) {
+          setSuggestedOpportunities(recentOpps as Opportunity[]);
+        }
+
         // 1. Try /api/fit-report?all=true first
         try {
           const apiRes = await fetch('/api/fit-report?all=true');
           if (apiRes.ok) {
-            const apiData = await apiRes.json();
-            if (apiData.reports) {
+            const apiData = await safeReadJson<{ reports?: (FitReport & { opportunity?: Opportunity })[] }>(apiRes);
+            if (apiData?.reports) {
               const map: Record<string, Opportunity> = {};
-              demoOpportunities.forEach(op => { map[op.id] = op; });
-              apiData.reports.forEach((r: FitReport & { opportunity?: Opportunity }) => {
+              (recentOpps || []).forEach((op: Opportunity) => { map[op.id] = op; });
+              apiData.reports.forEach((r) => {
                 if (r.opportunity) map[r.opportunity_id] = r.opportunity;
               });
               if (active) {
@@ -86,11 +97,7 @@ export default function AIReportsPage() {
         // Fetch opportunities corresponding to reports
         const oppIds = Array.from(new Set(loadedReports.map(r => r.opportunity_id)));
         const map: Record<string, Opportunity> = {};
-
-        // 1. Populate from demo data
-        demoOpportunities.forEach(op => {
-          map[op.id] = op;
-        });
+        (recentOpps || []).forEach((op: Opportunity) => { map[op.id] = op; });
 
         // 2. Query Supabase for any DB opportunities
         if (oppIds.length > 0) {
@@ -454,35 +461,39 @@ export default function AIReportsPage() {
       ) : null}
 
       {/* Suggested opportunities for more reports */}
-      <div className="section-title-row" style={{ marginTop: 42 }}>
-        <div>
-          <div className="eyebrow">READY TO ANALYZE</div>
-          <h2>Analyze more opportunities</h2>
-          <p>Pick a high-signal listing to evaluate your readiness.</p>
-        </div>
-      </div>
-
-      <div className="report-list">
-        {demoOpportunities.slice(0, 4).map(o => (
-          <div className="report-row" key={o.id}>
-            <div className="report-symbol">
-              <Sparkles size={18} />
+      {suggestedOpportunities.length > 0 && (
+        <>
+          <div className="section-title-row" style={{ marginTop: 42 }}>
+            <div>
+              <div className="eyebrow">READY TO ANALYZE</div>
+              <h2>Analyze more opportunities</h2>
+              <p>Pick a listing from your feed to evaluate your readiness.</p>
             </div>
-            <div className="report-main">
-              <b>{o.title}</b>
-              <span>{o.organization} · {(o.skills || []).slice(0, 3).join(', ')}</span>
-            </div>
-            <span className="soft-tag">{o.category}</span>
-            <Link
-              href={`/opportunities/${o.id}#ai-fit-report`}
-              className="button button-secondary"
-              style={{ padding: '6px 12px', fontSize: 11 }}
-            >
-              Analyze fit <ArrowRight size={13} />
-            </Link>
           </div>
-        ))}
-      </div>
+
+          <div className="report-list">
+            {suggestedOpportunities.map(o => (
+              <div className="report-row" key={o.id}>
+                <div className="report-symbol">
+                  <Sparkles size={18} />
+                </div>
+                <div className="report-main">
+                  <b>{o.title}</b>
+                  <span>{o.organization} · {(o.skills || []).slice(0, 3).join(', ')}</span>
+                </div>
+                <span className="soft-tag">{o.category}</span>
+                <Link
+                  href={`/opportunities/${encodeURIComponent(o.id)}#ai-fit-report`}
+                  className="button button-secondary"
+                  style={{ padding: '6px 12px', fontSize: 11 }}
+                >
+                  Analyze fit <ArrowRight size={13} />
+                </Link>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
 
       <p className="helper-note">
         <CheckCircle2 size={15} /> All match scores are grounded in your real profile details and opportunity requirements; no fabricated answers.
